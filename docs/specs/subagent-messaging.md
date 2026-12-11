@@ -1,7 +1,7 @@
 # 全异步 Subagent 与双向通信（设计稿 v2）
 
 > 状态：设计中，未实现。参考：Claude Code 的 `Agent` / `SendMessage` / `TaskStop`，以及 [KristjanPikhof/pi-agents-team](https://github.com/KristjanPikhof/pi-agents-team)。
-> v2 相对 v1 的变化：
+> v2 相对 v1 的变化（v2.1 起：进程自动关闭与重建，不提供等待工具）：
 > - 改为全异步；
 > - 去掉 chain；
 > - 子 agent 无 UI，只能向主 agent 提问；
@@ -31,7 +31,7 @@
 | P-2 | **去掉 chain。** 需要串联时，由主 agent 等上一个子 agent 的通知再派下一个。`parallel`（`tasks: [...]`）保留，等同于一次派出多个互相独立的异步子 agent |
 | P-3 | **子 agent 没有 UI，不能直接问用户。** 有问题只能问主 agent：在本轮的最终回复里提出问题并结束这一轮，由主 agent 回答，或由主 agent 去问用户 |
 | P-4 | **禁止递归。** 子 agent 不能再创建子 agent |
-| P-5 | **生命周期由主进程管理。** 子 agent 做完一轮后不自行退出，由主进程决定何时关闭 |
+| P-5 | **进程由系统自动管理，主 agent 无需关心。** 子 agent 做完一轮后进程先保留；空闲超时、名额不够或会话结束时由系统自动关闭；关闭后再收到消息会自动重建，主 agent 感知不到（§4.2） |
 | P-6 | **子 agent 的 session 持久化**，存在主 session 目录的子目录里，不和主 session 混在一起 |
 | P-7 | **Esc 和 Ctrl+C 只打断主 agent。** 后台子 agent 继续运行，需要单独停止（Claude Code 的做法） |
 | P-8 | **主 session 结束时停止它的所有子 agent。** 包括 `/new`、`/resume`、`/fork`、退出；`/reload` 除外 |
@@ -71,7 +71,7 @@
 
 - 把 `--mode json -p --no-session` 换成 `--mode rpc --session-id <id> --session-dir <dir>`（目录见 §7）；
 - 加上 `--approve` 或 `--no-approve`，取父进程的项目信任结论，子进程不再自己判断或弹窗；
-- 加上 `--exclude-tools subagent,subagent_message,subagent_wait,question`：前三个是递归防护（§5），`question` 去掉是因为子 agent 没有用户可问（P-3）；
+- 加上 `--exclude-tools subagent,subagent_message,question`：前两个是递归防护（§5），`question` 去掉是因为子 agent 没有用户可问（P-3）；
 - 系统提示词文件、模型、工具白名单等其余参数不变，环境变量继续带 `PI_CODE_SUBAGENT=1`；
 - 握手成功后发 `set_steering_mode: "all"`，让主 agent 连发的几条纠偏在同一个边界一起送达。
 
@@ -105,15 +105,48 @@
 |---|---|
 | 存活进程上限（starting + running + idle） | 8 |
 | 超过上限时 | 先把最久没用的 idle run 转成 parked；仍然没有空位的，新任务进入 `queued` 排队，**不拒绝** |
-| idle 进程保留时间 | 10 分钟，可用 `PI_CODE_SUBAGENT_IDLE_TTL_MS` 调整 |
+| idle 进程保留时间 | 10 分钟，可用 `PI_CODE_SUBAGENT_IDLE_TTL_MS` 调整；超时后系统自动关闭（转为 parked）。主 agent 没有"关闭"操作，也不需要关心 |
+| 自动关闭的选择 | 名额不够时，优先关闭**没有残留子进程**的 idle run（见 §4.2 的"唯一的损失"），其次按最久未用 |
 | `idle_prompt` 计数（hooks 用它决定是否暂缓"等待输入"提醒） | 只统计 queued、starting、running，**不统计 idle** |
 | `isolation: worktree` 的 worktree | 在 run 被最终丢弃时才清理，而不是每轮结束就清理，否则就无法继续对话了 |
+
+### 4.2 自动重建
+
+自动关闭只发生在 idle 状态（这一轮已经 settle、队列为空），**绝不打断正在进行的工作**。
+
+**启动时保存的东西**（在主进程内存的 registry 里，沿用现在 `BackgroundSpawn` 的结构）：
+- 完整的启动参数：模型、工具白名单 / 排除列表、`--session-id`、`--session-dir`、转发的 `--settings`、`--approve` 等；
+- 工作目录、环境变量（包括 agent frontmatter 里的 hooks）；
+- 系统提示词的正文：临时文件被删了也能重写；
+- `maxTurns`。
+
+**子 agent 的记忆**都在 session 文件里：全部消息、工具调用和结果、压缩记录。
+
+**收到消息时，如果进程已经关闭，依次执行：**
+1. 从 registry 取出保存的启动参数，检查工作目录还在（worktree 在 run 被最终丢弃前不会删除）；
+2. 系统提示词文件不在的话，用保存的正文重写（沿用现在的 `withRebuiltPrompt`）；
+3. 用完全相同的参数启动 `pi --mode rpc --session-id <同一个 id> --session-dir <同一个目录>`。pi 的 `--session-id` 遇到已有会话会**打开它继续用**（pi CLI 文档），现在的 `resume` 就是靠这一点实现的；
+4. 握手时检查 `get_state` 的 `messageCount > 0`，确认历史确实加载上了，否则判为失败并报告；
+5. 触发 `SubagentStart` hook，然后把消息作为 `prompt` 发出。
+
+主 agent 看到的只是"消息已送达"，最多多等 1～3 秒的启动时间。
+
+**和"进程一直开着"相比：**
+
+| 方面 | 有没有损失 |
+|---|---|
+| 对话记忆 | 没有：全在 session 文件里 |
+| token 费用 | 没有：模型 API 无状态，每次调用本来就要发送完整对话。prompt 缓存只和时间有关，和进程是否存活无关 |
+| 角色、工具、模型 | 没有：使用保存下来的同一份启动参数。即便期间修改了 agent 的 md 文件，也不影响已经在运行的子 agent |
+| 配置文件（settings、hooks） | 重建时会重新读取，期间改过的话会生效。这和 Claude Code 每次启动读配置一致，可以接受 |
+| **唯一的损失：子 agent 自己启动的后台进程** | 子 agent 用后台 bash 起的开发服务器、monitor 等会随进程组一起被结束。对策：名额不够时，优先关闭没有残留子进程的 run；空闲超时关闭时，在下一条完成通知或快照里注明"其后台进程已结束" |
+| 主 pi 重启 | registry 只在内存里，重启后无法重建；session 文件还在，留给 P3 的"`/resume` 回主会话时恢复" |
 
 ## 5. 递归防护（P-4）
 
 三层防护：
-1. **父进程侧：** 用 `--exclude-tools` 排除 `subagent`、`subagent_message`、`subagent_wait`。
-2. **子进程侧：** 有 `PI_CODE_SUBAGENT=1` 时，pi-code **不注册**这三个工具，也**不往系统提示词里注入**"## Subagents"可用 agent 列表。现在仍然会注入，等于在诱导子 agent 去尝试。
+1. **父进程侧：** 用 `--exclude-tools` 排除 `subagent`、`subagent_message`。
+2. **子进程侧：** 有 `PI_CODE_SUBAGENT=1` 时，pi-code **不注册**这两个工具，也**不往系统提示词里注入**"## Subagents"可用 agent 列表。现在仍然会注入，等于在诱导子 agent 去尝试。
 3. **兜底：** 保留现有判断，工具被调用时一律拒绝；agent 类型的 hook 和 `context: fork` 的 skill 在子进程中也照旧拒绝。
 
 已知边界：环境变量只是约定，不是沙箱。子 agent 可以在 bash 里直接运行 `pi`，但环境变量会被继承，这个"孙进程"同样不能再派生子 agent，所以最多多出一层。
@@ -175,13 +208,9 @@ RPC 模式下子进程的 `ctx.hasUI === true`。pi-code 里有 16 个文件读�
 
 立即返回实际处理方式：`steered`、`queued`、`prompted`、`respawned`，或错误。子 agent 的回应由下一条完成通知带回。
 
-### 8.3 `subagent_wait`（新增，可选）
+### 8.3 不提供等待工具
 
-```ts
-{ ids?: string[] /* 默认本 session 中所有未结束的 run */, timeoutMs?: number /* 默认 300000，最大 600000 */ }
-```
-
-阻塞等待，直到任一（或全部，由 `all` 参数控制）指定的 run 结束本轮，然后把结果直接作为工具返回值。等待期间不消耗 token。用于主 agent 必须拿到结果才能继续的场景，省掉"结束本轮再被唤醒"的来回。通过它拿到的结果**不再重复发送**完成通知。
+不做 `subagent_wait`。主 agent 需要结果时就结束本轮，由完成通知唤醒（和 Claude Code 一样）。原地等待会让主 agent 卡在工具调用里，既不能纠偏，也不能处理用户的消息，抵消了全异步的意义。
 
 ### 8.4 主进程不是交互模式时
 
@@ -253,7 +282,7 @@ P-8 改变了现有已写入文档的行为（"后台 run 跨 `/new`、`/resume`
 - **`SubagentStart`：** 首次启动、以及从 parked/stopped 重新拉起时触发。`additionalContext` 放在首个 `prompt` 前面。
 - **`SubagentStop`：** 每次 settle 都触发，带 `last_assistant_message` 和 `agent_transcript_path`。
 - **`PreToolUse` / `PostToolUse` 匹配 `Agent`：** 现在拿到的是"已启动 + id"，**不再有最终结果**。这和 Claude Code 异步 agent 的行为一致，需要写进文档。想在子 agent 完成后做事，应该用 `SubagentStop`。
-- **新工具上报的 Claude 名称：** `SendMessage`；`subagent_wait` 没有对应的 Claude 名称。
+- **新工具上报的 Claude 名称：** `SendMessage`。
 
 ## 13. 用户侧 UI（只在主进程）
 
@@ -266,7 +295,7 @@ P-8 改变了现有已写入文档的行为（"后台 run 跨 `/new`、`/resume`
 | 阶段 | 内容 |
 |---|---|
 | P0 验证 | 1. `rpc-transport.ts`，加上用于测试的假 RPC 子进程脚本；2. 在真实的 pi 1.8 + pi-code 子进程上确认事件顺序、`steer` 落在哪个边界、`interrupt` 能否中断正在运行的 bash；3. print 模式能否推迟退出（§8.4）；4. 完成 `hasHumanUI` 审计表 |
-| P1 核心 | 1. 全异步；2. 状态机和资源规则；3. `subagent_message`、`subagent_wait`；4. 递归防护；5. 无 UI；6. session 持久化；7. 完成通知；8. 停止与会话切换；9. 删除 chain 和前台模式 |
+| P1 核心 | 1. 全异步；2. 状态机、资源规则、自动关闭与重建；3. `subagent_message`；4. 递归防护；5. 无 UI；6. session 持久化；7. 完成通知；8. 停止与会话切换；9. 删除 chain 和前台模式 |
 | P2 体验 | 1. widget 和 `/tasks` 子命令；2. 停止全部的快捷键；3. `NEEDS_INPUT` 标记；4. 更新文档（`docs/subagents.md`、README） |
 | P3 可选 | 1. `/resume` 回主 session 时，把它的子 agent 恢复成 parked；2. `/tasks` 浮层，实时查看 transcript；3. 调用时指定 `model` / `isolation` |
 
@@ -281,10 +310,11 @@ P-8 改变了现有已写入文档的行为（"后台 run 跨 `/new`、`/resume`
 | MSG-001 | 对 running 的子 agent 发消息，消息在当前工具批次后、下一次调用模型前送达；工具立即返回 `steered` |
 | MSG-002 | 对 idle 的子 agent 发消息走 `prompt`，延续同一上下文；对 parked/stopped 的会用同一 session 重新拉起 |
 | MSG-003 | `interrupt` 能中断子 agent 正在执行的长时间 bash |
-| MSG-004 | `subagent_wait` 在子 agent settle 后返回其结果，并且不再重复发送完成通知 |
+| MSG-004 | 空闲超时或名额不够时自动关闭的子 agent，收到消息后自动重建，记得之前的全部对话，主 agent 无需额外操作 |
+| MSG-005 | 正在运行的子 agent 不会被自动关闭；有残留后台子进程的 idle run 最后才被选中关闭 |
 | NUI-001 | 子进程里不出现任何对话框（信任、plan 审批、MCP 同意等），行为与 print 模式一致（审计表中每一类各一个用例） |
 | NUI-002 | 子进程没有 `question` 工具；最终回复中有 `NEEDS_INPUT:` 时，通知把 run 标记为等待回复 |
-| REC-001 | 子进程中不存在 `subagent`、`subagent_message`、`subagent_wait` 工具，系统提示词中也没有 agent 列表 |
+| REC-001 | 子进程中不存在 `subagent`、`subagent_message` 工具，系统提示词中也没有 agent 列表 |
 | SES-001 | 子 agent 的 session 写在 `<主 session 目录>/subagents/<主 session id>/`，不出现在 `/resume` 列表中，也不会被 `--continue` 选中 |
 | LIF-001 | Esc 不会停止子 agent；`/tasks stop all` 和 `cancel: "all"` 会停止全部 |
 | LIF-002 | `/new`、`/resume`、`/fork`、退出会停止该 session 的全部子 agent；`/reload` 不影响 |
@@ -294,5 +324,4 @@ P-8 改变了现有已写入文档的行为（"后台 run 跨 `/new`、`/resume`
 
 ## 16. 待定
 
-1. idle 进程保留 10 分钟是否合适。
-2. `subagent_wait` 是否纳入 P1；去掉它也不影响全异步本身。
+无。P0 验证的结果会补充到本文件。
