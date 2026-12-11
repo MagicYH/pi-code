@@ -197,38 +197,40 @@ interface RunRegistry {
 
 ### 5.2 状态转移图
 
+分两张图：图 1 是正常生命周期，图 2 是停止与失败。完整的转移以 §5.3 的表为准。
+
+**图 1：正常生命周期**
+
 ```mermaid
 stateDiagram-v2
-  [*] --> queued: 派出且无名额
-  [*] --> starting: 派出且有名额
+  direction LR
+  [*] --> queued: 派出，无名额
+  [*] --> starting: 派出，有名额
   queued --> starting: 分到名额
-  queued --> stopped: 停止 / 会话结束
+  starting --> running: 握手成功，prompt 被接受
+  running --> running: 插入消息 / interrupt
+  running --> idle: settle
+  idle --> running: 收到消息
+  idle --> closing: 空闲超时 / 被淘汰
+  closing --> parked: 进程退出
+  parked --> starting: 收到消息，有名额（重建）
+  parked --> queued: 收到消息，无名额
+```
 
-  starting --> running: 握手成功且 prompt 被接受
-  starting --> crashed: 启动失败 / 握手超时 / 重建校验失败
-  starting --> stopping: 停止 / 会话结束
+**图 2：停止与失败**（"有名额"时进入 starting，否则先进入 queued，图中省略）
 
-  running --> idle: settle（无待发消息）
-  running --> running: settle 且有待发消息 / 插入消息 / interrupt
-  running --> stopping: 停止 / 会话结束
-  running --> crashed: 进程异常退出
-
-  idle --> running: 收到消息 / 子进程自行开始新一轮
-  idle --> closing: 空闲超时 / 名额不够被选中
-  idle --> stopping: 停止 / 会话结束
-  idle --> parked: 进程意外退出
-
-  closing --> parked: 进程退出（超时或名额原因）
-  closing --> stopped: 进程退出（停止或会话结束原因）
-  parked --> starting: 收到消息且有名额（重建）
-  parked --> queued: 收到消息且无名额
-  parked --> stopped: 停止 / 会话结束
-
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "queued / parked" as NoProc
+  state "starting / running / idle" as Live
+  NoProc --> stopped: 停止 / 会话结束
+  Live --> stopping: 停止 / 会话结束
+  closing --> stopped: 进程退出（因停止而关闭）
   stopping --> stopped: 进程退出
-  stopped --> starting: 收到消息且有名额（恢复）
-  stopped --> queued: 收到消息且无名额
+  Live --> crashed: 启动失败 / 握手超时 / 校验失败 / 异常退出
+  stopped --> starting: 收到消息（恢复）
   crashed --> starting: 收到消息且会话文件可用（恢复）
-  crashed --> queued: 同上但无名额
 ```
 
 ### 5.3 转移表
