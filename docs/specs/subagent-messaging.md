@@ -69,7 +69,7 @@
 
 在 `agentInvocationArgs` 的基础上做以下改动：
 
-- 把 `--mode json -p --no-session` 换成 `--mode rpc --session-id <id> --session-dir <dir>`（目录见 §7）；
+- 把 `--mode json -p --no-session` 换成 `--mode rpc --session-id <id> --session-dir <dir>`（目录见 §7）；重建时换成 `--session <文件路径>`（§4.2）；
 - 加上 `--approve` 或 `--no-approve`，取父进程的项目信任结论，子进程不再自己判断或弹窗；
 - 加上 `--exclude-tools subagent,subagent_message,question`：前两个是递归防护（§5），`question` 去掉是因为子 agent 没有用户可问（P-3）；
 - 系统提示词文件、模型、工具白名单等其余参数不变，环境变量继续带 `PI_CODE_SUBAGENT=1`；
@@ -125,11 +125,24 @@
 **收到消息时，如果进程已经关闭，依次执行：**
 1. 从 registry 取出保存的启动参数，检查工作目录还在（worktree 在 run 被最终丢弃前不会删除）；
 2. 系统提示词文件不在的话，用保存的正文重写（沿用现在的 `withRebuiltPrompt`）；
-3. 用完全相同的参数启动 `pi --mode rpc --session-id <同一个 id> --session-dir <同一个目录>`。pi 的 `--session-id` 遇到已有会话会**打开它继续用**（pi CLI 文档），现在的 `resume` 就是靠这一点实现的；
-4. 握手时检查 `get_state` 的 `messageCount > 0`，确认历史确实加载上了，否则判为失败并报告；
+3. 用相同的参数启动，但把 `--session-id <id> --session-dir <目录>` 换成 **`--session <会话文件的完整路径>`**。路径在首次启动握手时从 `get_state.sessionFile` 取得并记录（见下方实测）；
+4. 握手时检查 `get_state` 的 `sessionFile` 等于记录的路径、`messageCount > 0`，确认历史确实加载上了，否则判为失败并报告。**绝不能**让一个"失忆"的子 agent 悄悄继续工作；
 5. 触发 `SubagentStart` hook，然后把消息作为 `prompt` 发出。
 
 主 agent 看到的只是"消息已送达"，最多多等 1～3 秒的启动时间。
+
+**实测（pi 1.8.0，2026-12-11，不调用模型）：** 先在自定义目录 `<dir>/subagents/parent-1/` 中创建会话并写入一条用户消息，再分别用不同方式重新打开：
+
+| 重新打开的方式 | 结果 |
+|---|---|
+| `--session-id <id> --session-dir <dir>`，工作目录不变 | 恢复成功 |
+| 只给 `--session-id <id>`，不给 `--session-dir` | **静默新建了一个空会话**（在默认目录里找不到） |
+| `--session-id <id> --session-dir <dir>`，但换了工作目录 | **静默新建了一个空会话**：pi 在自定义目录中查找时，会过滤掉工作目录不同的会话 |
+| `--session <文件路径>`，工作目录不变或改变 | 都恢复成功，且没有新建文件 |
+
+所以首次启动用 `--session-id` + `--session-dir`，把文件放进我们的目录并起好名字；重建时一律用 `--session <文件路径>`，不受工作目录影响。再加上第 4 步的校验，即使将来 pi 的行为变了，也只会明确报错，不会悄悄失忆。
+
+另外，pi 只有在会话里出现第一条用户或 assistant 消息后才会创建文件。因为第一条 `prompt` 就是任务本身，启动后文件马上就会存在。
 
 **和"进程一直开着"相比：**
 
@@ -176,6 +189,7 @@ RPC 模式下子进程的 `ctx.hasUI === true`。pi-code 里有 16 个文件读�
 默认在 `~/.pi/agent/sessions/<cwd 编码>/` 下，与 Claude Code 的 `~/.claude/projects/<proj>/<sessionId>/subagents/agent-<id>.jsonl` 布局一致。
 
 - **不会出现在 `/resume` 列表里，也不会被 `--continue` 选中。** pi 1.8.0 只扫描 session 目录**顶层**的 `*.jsonl`（`findMostRecentSession`、`listSessionsFromDir`，不递归）。这是 pi 的内部行为，要加一个测试守住，pi 升级后行为变了能及时发现。
+- **首次启动用 `--session-id <run id> --session-dir <上面的目录>`，之后重建一律用 `--session <文件路径>`**（原因见 §4.2 的实测）。
 - **目录取自主 session 文件的位置**，用户自定义的 `sessionDir` 也会生效。主 session 是 `--no-session` 时，子 agent 放到临时目录，run 被丢弃时删除（沿用现状）。
 - **清理：** 启动时删除超过 30 天的子 agent session。
 - **好处：**
