@@ -1,0 +1,144 @@
+/**
+ * The data model of an asynchronous subagent run (docs/specs/subagent-messaging.md §4).
+ * Types only, shared by the run manager, the event folding, the notifier and the text
+ * the tools return.
+ */
+
+import type { AgentSource } from './agents.ts'
+import type { RpcChild } from './rpc-child.ts'
+import type { UsageStats } from './types.ts'
+import type { AgentWorktree } from './worktree.ts'
+
+/** The internal state. The model sees a coarser one, see visibleState(). */
+export type RunState = 'queued' | 'starting' | 'running' | 'idle' | 'closing' | 'parked' | 'stopping' | 'stopped' | 'crashed'
+
+/** What the model is shown: closing and parked are resource details it must not manage. */
+export type VisibleState = 'queued' | 'running' | 'idle' | 'stopping' | 'stopped' | 'failed'
+
+export type SegmentOutcome = 'completed' | 'error' | 'partial' | 'aborted'
+
+export type CloseReason = 'idle-timeout' | 'capacity' | 'stop' | 'session-end'
+
+export type Delivery = 'auto' | 'steer' | 'follow_up' | 'interrupt'
+
+export interface SpawnSpec {
+  command: string
+  /** Everything but the session flags (--session-id/--session-dir/--session). */
+  baseArgs: string[]
+  cwd: string
+  env: Record<string, string>
+  /** The system prompt body, so a rebuild can rewrite a prompt file that is gone. */
+  promptBody?: string
+  maxTurns?: number
+}
+
+export interface PendingMessage {
+  text: string
+  delivery: Delivery
+  receivedAt: number
+  /** The first task of a fresh run: sent without the orchestrator prefix. */
+  isTask?: boolean
+}
+
+export interface ActivityItem {
+  at: number
+  kind: 'tool' | 'retry' | 'compaction' | 'extension_error' | 'lifecycle' | 'ui'
+  text: string
+  /** For a tool: whether it finished, and whether it failed. */
+  done?: boolean
+  error?: boolean
+}
+
+export interface Segment {
+  startedAt: number
+  turns: number
+  toolCalls: number
+  usage: UsageStats
+  abortReason?: 'interrupt' | 'maxTurns' | 'stop'
+  /** Not started by a prompt of ours (the child woke itself). */
+  unsolicited: boolean
+  /** The last assistant message of this segment that carried text. */
+  lastText: string
+  lastStopReason?: string
+  lastErrorMessage?: string
+}
+
+export interface LastResult {
+  outcome: SegmentOutcome
+  text: string
+  needsInput?: string
+  errorMessage?: string
+  endedAt: number
+  usage: UsageStats
+  turns: number
+  toolCalls: number
+  durationMs: number
+}
+
+export interface Run {
+  id: string
+  name?: string
+  agent: string
+  agentSource: AgentSource
+  /** The task it was first given, for listings. */
+  task: string
+  ownerSessionId: string
+  state: RunState
+  spawn: SpawnSpec
+  /** `file` is filled in by the first handshake. */
+  session: { id: string; dir: string; file?: string }
+  child?: RpcChild
+  /** +1 per child process; callbacks from an older child are dropped. */
+  generation: number
+  pending: PendingMessage[]
+  segment?: Segment
+  last?: LastResult
+  usage: UsageStats
+  textTail: string
+  currentTool?: { name: string; startedAt: number; preview: string }
+  activity: ActivityItem[]
+  queue: { steering: string[]; followUp: string[] }
+  messagesReceived: number
+  /** messagesReceived at the last ping-pong reminder. */
+  remindedAt: number
+  createdAt: number
+  lastActiveAt: number
+  idleTimer?: NodeJS.Timeout
+  closeReason?: CloseReason
+  /** Whether the child had processes of its own when it went idle; undefined if unknown. */
+  hasDescendantsCached?: boolean
+  lostBackgroundProcesses?: boolean
+  /** Text interrupted out of the child's queue, resent with the interrupting message. */
+  interruptCarry?: string[]
+  error?: string
+  stderrTail: string
+  worktree?: AgentWorktree
+  /** Removes the run's temp files (prompt file, a --no-session parent's session dir). */
+  cleanup?: () => void
+  /** The current --system-prompt file, rebuilt from promptBody when missing. */
+  promptFile?: string
+}
+
+export function visibleState(state: RunState): VisibleState {
+  switch (state) {
+    case 'queued':
+      return 'queued'
+    case 'starting':
+    case 'running':
+      return 'running'
+    case 'idle':
+    case 'closing':
+    case 'parked':
+      return 'idle'
+    case 'stopping':
+      return 'stopping'
+    case 'stopped':
+      return 'stopped'
+    case 'crashed':
+      return 'failed'
+  }
+}
+
+export function emptyUsage(): UsageStats {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 }
+}

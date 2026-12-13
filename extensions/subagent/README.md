@@ -1,36 +1,43 @@
 # Subagent Extension
 
-Delegate tasks to specialized subagents with isolated context windows.
+Delegate tasks to specialized subagents with isolated context windows. Every subagent
+runs in the background in its own `pi --mode rpc` process; the orchestrating agent is
+notified each time one finishes a turn and can message it at any time. The design is
+[`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md); the
+user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 
 ## Features
 
-- **Isolated context**: Each subagent runs in a separate `pi` process
-- **Streaming output**: See tool calls and progress as they happen
-- **Parallel streaming**: All parallel tasks stream updates simultaneously
-- **Background runs**: `{background: true}` returns a run id and notifies on completion; `{status: true}` lists runs, `{cancel: "<id>"}` stops one (signalling its process group), and `{resume: "<id>", task: "..."}` continues a finished run under its own session, so the child keeps everything it already saw; max 8 running at once
-- **Bounded fan-out**: A subagent refuses to spawn subagents of its own (an env marker the tool honors: steering, not a sandbox)
-- **Markdown rendering**: Final output rendered with proper formatting (expanded view)
-- **Usage tracking**: Shows turns, tokens, cost, and context usage per agent
-- **Abort support**: Ctrl+C propagates to kill subagent processes
+- **Fully asynchronous**: `subagent` returns at once with a run id; `tasks: [...]` starts up to 8 independent runs in one call
+- **Two-way messaging**: `subagent_message({to, message, delivery})` steers a running subagent, wakes an idle one, or restores a closed one from its session
+- **Turn notifications**: batched `<subagent-notification>` messages with outcome, output (4 KB cap), usage, and any `NEEDS_INPUT:` question
+- **Bounded processes**: at most 8 live children, idle ones closed after 10 minutes or evicted for a queued run, rebuilt transparently with `--session`
+- **Persistent sessions**: kept under `subagents/<parent session id>/`, out of `/resume`, pruned after 30 days
+- **No recursion, no UI**: a child has no `subagent`, `subagent_message` or `question` tool, and its dialogs are cancelled
+- **Controls**: `status`, `cancel`, `/tasks send|stop`, a TUI widget; `pi -p` waits for its subagents
 
 ## Structure
 
 ```
 subagent/
 ├── README.md            # This file
-├── index.ts             # The extension: tool schema, dispatch, session hooks
+├── index.ts             # The extension: tools, session hooks, /tasks and /agents
 ├── agents.ts            # Agent discovery and frontmatter
-├── child.ts             # How a child is configured before it is spawned
-├── run.ts               # Spawning one child and parsing its event stream
-├── modes.ts             # Single, parallel, chain, background, and the project-agent gate
-├── background.ts        # Background run registry and spawning
+├── child.ts             # How a child is configured: CLI args, prompt, memory, hooks env
+├── modes.ts             # The project-agent gate and a run's spawn spec (prepareLaunch)
+├── rpc-child.ts         # One RPC child process: JSONL framing, commands, UI auto-cancel, shutdown
+├── run-manager.ts       # Run registry and state machine: slots, queue, idle close, rebuild, messages
+├── run-events.ts        # Folding a child's events into its run (usage, activity, output tail)
+├── run-types.ts         # Run state and data shapes
+├── notifier.ts          # Batching notices into one notification per session
+├── registry-text.ts     # Text for notifications, status, /tasks and /agents
+├── session-store.ts     # Where subagent sessions persist and their pruning
+├── descendants.ts       # Whether an idle child still has background processes
+├── run.ts               # Synchronous print-mode runner, for agent hooks and fork skills
+├── types.ts             # That runner's result shape
+├── render.ts            # Token formatting and a transcript's final text
 ├── worktree.ts          # isolation: worktree setup and teardown
-├── params.ts            # The tool schema and the types derived from it
-├── types.ts             # Result shapes shared by the tool and its renderers
-├── concurrency.ts       # Parallel-run caps and the bounded worker pool
-├── registry-text.ts     # Text for /tasks, /agents and completion notices
-├── render.ts            # Transcript formatting shared with the parent
-├── render-result.ts     # How a call and its results are drawn
+├── params.ts            # The tool schemas
 ├── agents/              # Bundled builtin agents, always available (lowest precedence)
 │   ├── explore.md       # Explore: fast read-only codebase exploration
 │   ├── plan.md          # Plan: read-only implementation planning
@@ -55,52 +62,32 @@ When running interactively, the tool prompts for confirmation before running pro
 
 ## Usage
 
-### Single agent
 ```
 Use Explore to find all authentication code
+Start two Explore agents: one to find models, one to find providers
+Ask the auth subagent to use OAuth instead
 ```
 
-### Parallel execution
-```
-Run 2 Explore agents in parallel: one to find models, one to find providers
-```
+## Tools
 
-### Chained workflow
-```
-Use a chain: first have Explore find the read tool, then have Plan suggest improvements
-```
+| Call | Description |
+|------|-------------|
+| `subagent({ agent, task, name? })` | Start one subagent in the background |
+| `subagent({ tasks: [...] })` | Start up to 8 independent subagents |
+| `subagent({ status: true })` / `status: "<id or name>"` | List this session's subagents / show one in detail |
+| `subagent({ cancel: "<id or name>" \| "all" })` | Stop subagents; a message resumes them later |
+| `subagent_message({ to, message, delivery? })` | `auto` (default), `steer`, `follow_up`, or `interrupt` |
 
-## Tool Modes
+`chain` was removed (start the next subagent after the previous one reports);
+`resume: "<id>", task` still works and maps onto `subagent_message`.
 
-| Mode | Parameter | Description |
-|------|-----------|-------------|
-| Single | `{ agent, task }` | One agent, one task |
-| Parallel | `{ tasks: [...] }` | Multiple agents run concurrently (max 8, 4 concurrent) |
-| Chain | `{ chain: [...] }` | Sequential with `{previous}` placeholder |
+## Configuration
 
-## Output Display
-
-**Collapsed view** (default):
-- Status icon (✓/✗/⏳) and agent name
-- Last 5-10 items (tool calls and text)
-- Usage stats: `3 turns ↑input ↓output RcacheRead WcacheWrite $cost ctx:contextTokens model`
-
-**Expanded view** (Ctrl+O):
-- Full task text
-- All tool calls with formatted arguments
-- Final output rendered as Markdown
-- Per-task usage (for chain/parallel)
-
-**Parallel mode streaming**:
-- Shows all tasks with live status (⏳ running, ✓ done, ✗ failed)
-- Updates as each task makes progress
-- Shows "2/3 done, 1 running" status
-
-**Tool call formatting** (mimics built-in tools):
-- `$ command` for bash
-- `read ~/path:1-10` for read
-- `grep /pattern/ in ~/path` for grep
-- etc.
+| Variable | Default | Meaning |
+|---|---|---|
+| `PI_CODE_SUBAGENT_MAX_LIVE` | 8 | Child processes alive at once |
+| `PI_CODE_SUBAGENT_IDLE_TTL_MS` | 600000 | Idle time before a child is closed; 0 closes it after every turn |
+| `PI_CODE_SUBAGENT_SESSION_RETENTION_DAYS` | 30 | Days to keep subagent session files |
 
 ## Agent Definitions
 
@@ -158,15 +145,9 @@ Project agents override user agents with the same name when both scopes are in p
 
 No model is pinned: each runs on the session's default model.
 
-## Error Handling
+## Errors
 
-- **Exit code != 0**: Tool returns error with stderr/output
-- **stopReason "error"**: LLM error propagated with error message
-- **stopReason "aborted"**: User abort (Ctrl+C) kills subprocess, throws error
-- **Chain mode**: Stops at first failing step, reports which step failed
-
-## Limitations
-
-- Output truncated to last 10 items in collapsed view (expand to see all)
-- Agents discovered fresh on each invocation (allows editing mid-session)
-- Parallel mode limited to 8 tasks, 4 concurrent
+- A child that exits mid-turn is reported as crashed with its stderr tail; a message restores it from its session when that survived.
+- A turn whose model call failed ends with outcome `error` and the provider's message.
+- A child that cannot start (spawn failure, no handshake, a session that does not restore) is reported as crashed.
+- Esc interrupts only the main agent; stop subagents with `cancel` or `/tasks stop`.

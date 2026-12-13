@@ -1,25 +1,27 @@
 /**
- * Subagent tool: delegate a task to a named agent running in its own `pi` process,
- * so it gets an isolated context window.
+ * Subagents: delegate a task to a named agent running in its own `pi --mode rpc`
+ * process, with its own context window. Every subagent runs in the background: the
+ * tool returns at once, a notification arrives each time the subagent finishes a turn,
+ * and subagent_message talks to it while it runs, idles, or after its process was
+ * closed. docs/specs/subagent-messaging.md is the design.
  *
- * This file is the entry point only: the tool schema, the dispatch between single,
- * parallel, chain and background, and the session hooks. The work lives beside it,
- * one concern per module:
- *   agents.ts        discovery and frontmatter
- *   child.ts         how a child is configured before it is spawned
- *   run.ts           spawning one child and parsing its JSON event stream
- *   modes.ts         the four ways a request runs, and the project-agent gate
- *   background.ts    detached runs, /tasks state, resume and cancel
- *   params.ts        the tool schema and the types derived from it
- *   registry-text.ts the text /tasks, /agents and completion notices read out
- *   render.ts        transcript formatting shared with the parent
- *   render-result.ts how a call and its results are drawn
+ * This file is the entry point only: the tools, the session hooks and the commands.
+ * The work lives beside it, one concern per module:
+ *   agents.ts         discovery and frontmatter
+ *   child.ts          how a child is configured before it is spawned
+ *   modes.ts          the project-agent gate and a run's spawn spec
+ *   rpc-child.ts      one RPC child process: JSONL, commands, shutdown
+ *   run-manager.ts    the run registry and state machine
+ *   run-events.ts     folding a child's events into its run
+ *   notifier.ts       batching notices for the orchestrating session
+ *   registry-text.ts  the text the model and /tasks read
+ *   session-store.ts  where subagent sessions persist
+ *   run.ts            the synchronous print-mode runner (agent hooks, fork skills)
  *
- * Names the tests reach for are re-exported below, so the public surface is this file
- * regardless of which module owns them.
+ * Names the tests reach for are re-exported below.
  */
 import * as os from 'node:os'
-import { type ExtensionAPI, getMarkdownTheme } from '@earendil-works/pi-coding-agent'
+import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
 import { Text } from '@earendil-works/pi-tui'
 import { setAgentRunner } from '../internal/agent-run.ts'
 import { setBackgroundAgentCounter } from '../internal/background-agents.ts'
@@ -28,88 +30,122 @@ import { isMcpToolAliases, MCP_TOOLS_CHANNEL } from '../internal/mcp-alias.ts'
 import { isProjectApprovedSilently } from '../internal/project-approval.ts'
 import { addPromptSection } from '../internal/prompt-options.ts'
 import { sessionHasTurns, sessionMailbox } from '../internal/session-mailbox.ts'
+import { sharedSlot } from '../internal/shared-slot.ts'
 import { SUBAGENT_CHANNEL } from '../internal/subagent-events.ts'
+import { runSubagentStartHooks } from '../internal/subagent-hooks.ts'
 import { skillDirs } from '../skills.ts'
 import { type AgentConfig, type AgentScope, discoverAgents } from './agents.ts'
-import { activeBackgroundRuns, allBackgroundRuns, backgroundStatusText, cancelAllBackgroundRuns } from './background.ts'
 import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
-import { checkProjectAgentGate, type ModeContext, runBackgroundMode, runChainMode, runParallelMode, runSingleMode, wantsBackground } from './modes.ts'
-import { type MakeDetails, type SubagentMode, SubagentParams, type SubagentParamsStatic, type ToolResult } from './params.ts'
-import { agentsListText, backgroundCompletionText, cancelResultText, resumeResultText, tasksStatusText } from './registry-text.ts'
+import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
+import { Notifier } from './notifier.ts'
+import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
+import { agentsListText, cannotResumeText, formatCost, launchedText, sendResultText, stateSummary, statusDetailText, statusListText, unknownRunText } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
-import { renderChainCall, renderChainResult, renderParallelCall, renderParallelResult, renderSingleCall, renderSingleResult } from './render-result.ts'
 import { runSingleAgent } from './run.ts'
-import type { SingleResult, SubagentDetails } from './types.ts'
+import { runManager, type SendResult } from './run-manager.ts'
+import { type Run, type Delivery as RunDelivery, visibleState } from './run-types.ts'
+import { pruneSubagentSessions, retentionDays, subagentSessionRoot } from './session-store.ts'
 
 export { AGENT_HOOK_SYSTEM, agentMemoryDir, agentMemorySection, buildHookAgent, setKnownMcpAliases, withMemoryTools } from './child.ts'
-export { mapWithConcurrencyLimit } from './concurrency.ts'
 export { projectAgentGate } from './modes.ts'
-export { agentsListText, backgroundCompletionText, cancelResultText, resumeResultText, tasksStatusText } from './registry-text.ts'
-// Re-exported so the render formatters stay importable from the subagent entry point,
-// where the tests and the tool itself have always reached for them.
-export { formatTokens, formatToolCall, formatUsageStats, getDisplayItems, getFinalOutput } from './render.ts'
+export { agentsListText } from './registry-text.ts'
+export { formatTokens, getFinalOutput } from './render.ts'
 export { getPiInvocation } from './run.ts'
 
-type CompletionSink = Parameters<typeof resumeResultText>[2]
+/** How long a print or json parent waits at the end of its turn for its subagents,
+ * like `claude -p` (10 minutes). */
+const PRINT_WAIT_MS = 10 * 60 * 1000
 
-/** The answer to a resume, cancel or status request, which manage background runs
- * instead of starting one; undefined for a request that runs an agent. */
-function backgroundRegistryResult(params: SubagentParamsStatic, pi: ExtensionAPI, notifyBackgroundCompletion: CompletionSink, makeDetails: MakeDetails): ToolResult | undefined {
-  if (params.resume) {
-    const onResumed = (run: { id: string; agent: string }): void => {
-      pi.events.emit(SUBAGENT_CHANNEL, { phase: 'start', agentType: run.agent, agentId: run.id })
-    }
-    return { content: [{ type: 'text', text: resumeResultText(params.resume, params.task, notifyBackgroundCompletion, onResumed) }], details: makeDetails('single')([]) }
+const WIDGET_THROTTLE_MS = 500
+
+/** The notifier outlives an extension instance (/reload, a session switch), like the runs. */
+const notifierSlot = sharedSlot<Notifier>('subagent-notifier')
+
+function notifier(): Notifier {
+  const existing = notifierSlot.get()
+  if (existing) return existing
+  const created = new Notifier({ deliver: () => {}, others: () => 'none', resumable: () => true, now: () => Date.now() })
+  notifierSlot.set(created)
+  return created
+}
+
+/** Test seam: stop every run and forget it, and drop pending notices. */
+export function resetSubagentRuns(): void {
+  runManager().killAll()
+  runManager().reset()
+  notifier().reset()
+}
+
+interface ToolDetails {
+  runs: Array<{ id: string; name?: string; agent: string; state: string }>
+}
+
+const details = (runs: Run[] = []): ToolDetails => ({ runs: runs.map((run) => ({ id: run.id, name: run.name, agent: run.agent, state: visibleState(run.state) })) })
+const reply = (text: string, runs: Run[] = []) => ({ content: [{ type: 'text' as const, text }], details: details(runs) })
+
+function sendText(ref: string, result: SendResult, known: Run[]): string {
+  if (result.ok) return sendResultText(result.run, result.outcome)
+  if (!result.run) return unknownRunText(ref, known)
+  if (result.run.state === 'crashed') return cannotResumeText(result.run, result.error)
+  return `${result.run.id}: ${result.error}`
+}
+
+/** The launch requests a call makes, or why it makes none. */
+function launchRequests(params: SubagentParamsStatic): LaunchRequest[] | string {
+  const tasks = params.tasks ?? []
+  const single = params.agent !== undefined || params.task !== undefined
+  if (tasks.length > 0 && single) return 'Pass either agent and task, or tasks, not both.'
+  if (tasks.length > MAX_TASKS_PER_CALL) return `Too many tasks (${tasks.length}); start at most ${MAX_TASKS_PER_CALL} per call.`
+  if (tasks.length > 0) return tasks
+  if (!params.agent || !params.task) return 'Pass agent and task to start a subagent, tasks to start several, status to list them, or cancel to stop one.'
+  return [{ agent: params.agent, task: params.task, name: params.name, cwd: params.cwd }]
+}
+
+const preview = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}...` : text)
+
+/** The subagent call as the TUI shows it, after the tool title. */
+function callSummary(args: SubagentParamsStatic, theme: Theme): string {
+  if (args.status !== undefined) return theme.fg('muted', args.status === true ? 'status' : `status ${String(args.status)}`)
+  if (args.cancel) return theme.fg('warning', `cancel ${args.cancel}`)
+  const tasks = args.tasks ?? []
+  if (tasks.length > 0) {
+    const lines = tasks.slice(0, 3).map((task) => `\n  ${theme.fg('accent', task.agent)}${theme.fg('dim', ` ${preview(task.task)}`)}`)
+    const more = tasks.length > 3 ? `\n  ${theme.fg('muted', `... +${tasks.length - 3} more`)}` : ''
+    return `${theme.fg('accent', `${tasks.length} in background`)}${lines.join('')}${more}`
   }
+  const head = theme.fg('accent', args.agent ?? args.resume ?? '...') + (args.name ? theme.fg('muted', ` (${args.name})`) : '')
+  return args.task ? `${head}\n  ${theme.fg('dim', preview(args.task))}` : head
+}
 
-  if (params.cancel) {
-    return { content: [{ type: 'text', text: cancelResultText(params.cancel) }], details: makeDetails('single')([]) }
+/** Wait until `owner` has a notice to hand back, it has no active subagent left, or the
+ * time is up. True when there is a notice. */
+async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms
+  while (!notices.hasPending(owner)) {
+    const remaining = deadline - Date.now()
+    if (manager.activeCount(owner) === 0 || remaining <= 0) return false
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      notices.whenPending(),
+      manager.whenChanged(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, remaining)
+      }),
+    ])
+    clearTimeout(timer)
   }
+  return true
+}
 
-  if (params.status) {
-    return { content: [{ type: 'text', text: backgroundStatusText() }], details: makeDetails('single')([]) }
+/** A name used twice in this call or already taken in the session, if any. */
+function duplicateName(requests: LaunchRequest[], runs: Run[]): string | undefined {
+  const taken = new Set(runs.flatMap((run) => (run.name ? [run.name] : [])))
+  for (const request of requests) {
+    if (!request.name) continue
+    if (taken.has(request.name)) return request.name
+    taken.add(request.name)
   }
   return undefined
-}
-
-function invalidModeResult(agents: AgentConfig[], makeDetails: MakeDetails): ToolResult {
-  const available = agents.map((a) => `${a.name} (${a.source})`).join(', ') || 'none'
-  return {
-    content: [
-      {
-        type: 'text',
-        text: `Invalid parameters. Provide exactly one mode.\nAvailable agents: ${available}`,
-      },
-    ],
-    details: makeDetails('single')([]),
-  }
-}
-
-function requestedModes(params: SubagentParamsStatic): { hasChain: boolean; hasTasks: boolean; modeCount: number } {
-  const hasChain = (params.chain?.length ?? 0) > 0
-  const hasTasks = (params.tasks?.length ?? 0) > 0
-  const hasSingle = Boolean(params.agent && params.task)
-  const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle)
-  return { hasChain, hasTasks, modeCount }
-}
-
-function gateModeOf(hasChain: boolean, hasTasks: boolean): SubagentMode {
-  if (hasChain) return 'chain'
-  if (hasTasks) return 'parallel'
-  return 'single'
-}
-
-function runForegroundMode(params: SubagentParamsStatic, mode: ModeContext): Promise<ToolResult> {
-  if (params.chain?.length) return runChainMode(params.chain, mode)
-  if (params.tasks?.length) return runParallelMode(params.tasks, mode)
-  if (params.agent && params.task) return runSingleMode(params.agent, params.task, params.cwd, mode)
-
-  // Unreachable: execute()'s modeCount guard returns unless exactly one of these three
-  // is set, and nothing between it and here touches params. It was a second copy of
-  // that guard's message, which no input could ever produce, so a reader had to work
-  // out for themselves that it was dead. Stated as the invariant it actually is, so a
-  // future edit that breaks it says so instead of printing a confusing refusal.
-  throw new Error('subagent: exactly one mode must be set here; the mode guard should have returned')
 }
 
 export default function subagentExtension(pi: ExtensionAPI) {
@@ -120,47 +156,19 @@ export default function subagentExtension(pi: ExtensionAPI) {
     if (isMcpToolAliases(data)) setKnownMcpAliases(data)
   })
 
-  // The hooks extension holds Claude's idle_prompt while a background run is live.
-  setBackgroundAgentCounter(() => activeBackgroundRuns())
-  // A background run outlives a session switch, and this instance's pi throws once its
-  // session is replaced; completions go to whichever instance's session is current.
-  const results = sessionMailbox('subagent-results')
+  // A subagent never starts subagents (no recursion), so in a child nothing below the
+  // agent runner exists: no tools, no roster in its prompt, no commands.
+  const isChild = process.env.PI_CODE_SUBAGENT === '1'
 
-  const notifyBackgroundCompletion = (run: { id: string; agent: string; state: string; turns: number; output?: string; stderr?: string }): void => {
-    // Runs through driveRun's guard, same as the background-mode callback above.
-    // The stop event fires here too, so SubagentStop hooks see resumed runs end, and it
-    // carries the run's final assistant text: docs/subagents.md states SubagentStop
-    // receives last_assistant_message unconditionally, and a resumed run is no exception.
-    results.deliver((current, startsTurn) => {
-      current.events.emit(SUBAGENT_CHANNEL, { phase: 'stop', agentType: run.agent, agentId: run.id, lastAssistantMessage: run.output })
-      current.sendMessage({ customType: 'subagent-background', content: backgroundCompletionText(run), display: true }, { triggerTurn: startsTurn })
-    })
-  }
-
-  // Claude's experimental `type: "agent"` hooks spawn a read-only subagent to verify a
-  // condition. The hooks extension reaches it through the agent-run seam; register a
-  // runner that reuses the same single-run machinery as the subagent tool. cwd and the
-  // available model list are captured per session so a hook run lands in the right repo.
+  // Claude's experimental `type: "agent"` hooks and `context: fork` skills run a
+  // synchronous child through the agent-run seam; that path stays print-mode (run.ts).
   let hookCwd = process.cwd()
   let hookModels: ReadonlyArray<{ id: string }> = []
-  // Captured per session like cwd: a named agent resolved for a fork skill or an agent
-  // hook must respect project trust the way the tool path does, or an unapproved repo's
-  // .claude/agents entry (which wins a name clash) would run on its own say-so.
   let hookAgentScope: AgentScope = 'user'
-  // The same session values the tool path computes per call: a named agent's skills: list
-  // resolves against these roots, and its project or local memory needs the approval.
   let hookApproved = false
   let hookSkillRoots: string[] = []
 
-  // Discovery walks the plugin cache, the builtin dir, and every agent dir, parsing
-  // each file: dozens of fs ops per call. The roster injection below runs every turn
-  // for a list that almost never changes mid-session, so it reuses one discovery per
-  // (cwd, scope), dropped on session_start. The tool's execute() keeps rediscovering
-  // per invocation, so a just-added agent is still runnable without a restart.
-  let rosterCache: { key: string; agents: AgentConfig[] } | null = null
-
-  pi.on('session_start', (_event, ctx) => {
-    rosterCache = null
+  const registerAgentRunner = (ctx: ExtensionContext): void => {
     hookCwd = ctx.cwd
     hookApproved = isProjectApprovedSilently(ctx)
     hookAgentScope = hookApproved ? 'both' : 'user'
@@ -171,11 +179,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
       hookModels = []
     }
     setAgentRunner(async (request) => {
-      // A subagent session must not spawn further agents; agent hooks inside one are
-      // skipped (the seam rejection is non-blocking in runAgentHook).
       if (process.env.PI_CODE_SUBAGENT) throw new Error('agent hooks do not run inside a subagent')
-      // A context: fork skill names its agent, or runs with the full toolset;
-      // agent hooks keep the read-only hook shape.
       const named = request.agent ? discoverAgents(hookCwd, hookAgentScope).agents.find((a) => a.name === request.agent) : undefined
       const agent = named ?? (request.fullTools ? forkAgent(request) : buildHookAgent(request))
       const result = await runSingleAgent({
@@ -184,42 +188,140 @@ export default function subagentExtension(pi: ExtensionAPI) {
         agentName: agent.name,
         task: request.prompt,
         signal: request.signal,
-        makeDetails: (results): SubagentDetails => ({ mode: 'single', agentScope: 'user', projectAgentsDir: null, results }),
         availableModels: hookModels,
         skillRoots: hookSkillRoots,
         projectApproved: hookApproved,
       })
       return getFinalOutput(result.messages)
     })
+  }
+
+  if (isChild) {
+    pi.on('session_start', (_event, ctx) => registerAgentRunner(ctx))
+    return
+  }
+
+  const manager = runManager()
+  const notices = notifier()
+  // A run outlives the session that started it only until the next session_start (D-10),
+  // but a notice can be in flight across the switch; the mailbox hands it to whichever
+  // instance is current, and the owner check below drops it if that is another session.
+  const results = sessionMailbox('subagent-results')
+
+  let currentSessionId: string | undefined
+  let sessionRoot: string | undefined
+  let nonInteractive = false
+  let widgetOff: (() => void) | undefined
+
+  manager.setDeps({
+    startHooks: runSubagentStartHooks,
+    notify: (notice) => notices.push(notice),
+    phase: (event) => {
+      try {
+        pi.events.emit(SUBAGENT_CHANNEL, {
+          phase: event.phase,
+          agentType: event.agentType,
+          agentId: event.agentId,
+          ...(event.lastAssistantMessage === undefined ? {} : { lastAssistantMessage: event.lastAssistantMessage }),
+          ...(event.transcriptPath === undefined ? {} : { transcriptPath: event.transcriptPath }),
+        })
+      } catch {
+        // this instance's session is gone; the next one re-registers
+      }
+    },
+  })
+  notices.setDeps({
+    deliver: (owner, text, options) => {
+      results.deliver((current, startsTurn) => {
+        if (owner !== currentSessionId) return
+        const message = { customType: 'subagent-notification', content: text, display: true }
+        if (!options.wake) {
+          current.sendMessage(message, { deliverAs: 'nextTurn' })
+          return
+        }
+        // A non-interactive parent ends its run at agent_end; a follow-up keeps it going.
+        const followUp = options.followUp || nonInteractive
+        current.sendMessage(message, { triggerTurn: startsTurn, ...(followUp ? { deliverAs: 'followUp' as const } : {}) })
+      })
+    },
+    others: (owner, reported) => stateSummary(manager.list(owner).filter((run) => !reported.has(run.id))),
+    resumable: (run) => manager.resumable(run),
+  })
+
+  // Claude holds idle_prompt while a background agent is still working.
+  setBackgroundAgentCounter(() => manager.activeCount())
+
+  // Discovery parses every agent file; the roster below runs every turn, so it reuses
+  // one discovery per (cwd, scope), dropped on session_start.
+  let rosterCache: { key: string; agents: AgentConfig[] } | null = null
+
+  const ownRuns = (): Run[] => (currentSessionId ? manager.list(currentSessionId) : [])
+
+  const showWidget = (ctx: ExtensionContext): void => {
+    if (ctx.mode !== 'tui') return
+    let timer: NodeJS.Timeout | undefined
+    const render = (): void => {
+      timer = undefined
+      const runs = ownRuns()
+      const active = runs.filter((run) => ['running', 'queued', 'idle', 'stopping'].includes(visibleState(run.state)))
+      try {
+        if (active.length === 0) {
+          ctx.ui.setWidget('subagents', undefined)
+          return
+        }
+        const needs = runs.filter((run) => visibleState(run.state) === 'idle' && run.last?.needsInput).length
+        const cost = runs.reduce((sum, run) => sum + run.usage.cost, 0)
+        const parts = [stateSummary(active).replaceAll(', ', ' · '), ...(needs > 0 ? [`${needs} needs input`] : []), formatCost(cost)]
+        ctx.ui.setWidget('subagents', [`subagents: ${parts.join(' · ')}`])
+      } catch {
+        // the session was replaced between the change and this refresh
+      }
+    }
+    const off = manager.onChange(() => {
+      if (timer === undefined) timer = setTimeout(render, WIDGET_THROTTLE_MS)
+    })
+    widgetOff = () => {
+      off()
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    render()
+  }
+
+  pi.on('session_start', (_event, ctx) => {
+    rosterCache = null
+    registerAgentRunner(ctx)
+    currentSessionId = ctx.sessionManager.getSessionId()
+    sessionRoot = subagentSessionRoot(ctx.sessionManager.getSessionFile(), currentSessionId)
+    nonInteractive = ctx.mode === 'print' || ctx.mode === 'json'
     results.attach(pi, sessionHasTurns(ctx))
+    showWidget(ctx)
+    void pruneSubagentSessions(ctx.sessionManager.getSessionDir(), retentionDays()).catch(() => {})
   })
 
   pi.on('agent_start', () => results.markPrompted(pi))
 
-  pi.on('session_shutdown', (event, ctx) => {
+  // A print or json parent exits once its turn ends, which would lose every background
+  // result. Like `claude -p`, it waits here for its subagents (up to 10 minutes) and
+  // hands each batch of notices back as a follow-up, which keeps the run going.
+  pi.on('agent_end', async (_event, ctx) => {
+    if (ctx.mode !== 'print' && ctx.mode !== 'json') return
+    const owner = currentSessionId
+    if (!owner) return
+    if (await waitForNotices(owner, manager, notices, PRINT_WAIT_MS)) notices.flush({ followUp: true })
+  })
+
+  pi.on('session_shutdown', (event) => {
     results.detach(pi)
-    // On quit pi is exiting, so a detached background child would keep running (and
-    // spending tokens) with its completion swallowed: SIGTERM every live run, killing the
-    // process group the way a cancel does. On a same-process session switch
-    // (new/resume/fork) the children keep running under the new session, so leave them be
-    // and warn once that they are still spending; /tasks inspects them. reload keeps the
-    // registry (held on globalThis, see background.ts), so its runs stay listed and
-    // cancellable and it neither kills nor warns.
-    if (event.reason === 'quit') {
-      cancelAllBackgroundRuns()
-      return
-    }
-    if (event.reason === 'new' || event.reason === 'resume' || event.reason === 'fork') {
-      const active = activeBackgroundRuns()
-      if (active > 0) ctx.ui?.notify(`${active} background run${active === 1 ? '' : 's'} still active; /tasks to inspect`, 'warning')
-    }
+    widgetOff?.()
+    widgetOff = undefined
+    // reload re-evaluates the extension and keeps the runs (they live in a shared slot).
+    if (event.reason === 'reload') return
+    // D-10: leaving a session stops its subagents; quitting signals every child at once.
+    if (event.reason === 'quit') manager.killAll()
+    else if (currentSessionId) manager.stopOwner(currentSessionId)
   })
 
   // Claude surfaces each agent's description so the model can pick one autonomously.
-  // Served from the session-level cache above (keyed on cwd and scope, so an approval
-  // granted mid-session still widens it); project agents are included only when the
-  // project is already approved, read without prompting, since a trust dialog must
-  // not appear mid-turn and their descriptions are project text.
   pi.on('before_agent_start', (event, ctx) => {
     const scope: AgentScope = isProjectApprovedSilently(ctx) ? 'both' : 'user'
     const key = `${scope}\n${ctx.cwd}`
@@ -228,129 +330,175 @@ export default function subagentExtension(pi: ExtensionAPI) {
     if (agents.length === 0) return
     const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
     const roster = agents.map((agent) => `- ${agent.name} (${agent.source}): ${line(agent.description)}`).join('\n')
-    const text = `Delegate isolated tasks with the subagent tool ({agent, task}). Available agents:\n${roster}`
+    const text = `Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message. Available agents:\n${roster}`
     if (addPromptSection(event, 'subagents', text)) return
     return { systemPrompt: `${event.systemPrompt}\n\n## Subagents\n\n${text}` }
   })
+
+  const statusReply = async (status: boolean | string): Promise<ReturnType<typeof reply>> => {
+    const runs = ownRuns()
+    if (status === true || status === 'true' || status === '') return reply(statusListText(runs, Date.now()), runs)
+    if (status === false) return reply('Pass status: true to list subagents, or a subagent id or name for its detail.')
+    const run = currentSessionId ? manager.find(status, currentSessionId) : undefined
+    if (!run) return reply(unknownRunText(status, runs), runs)
+    return reply(statusDetailText(run, Date.now(), await manager.contextPercent(run)), [run])
+  }
+
+  const cancelReply = async (ref: string, userInitiated: boolean): Promise<ReturnType<typeof reply>> => {
+    const runs = ownRuns()
+    if (ref === 'all') {
+      const stoppable = runs.filter((run) => !['stopped', 'crashed'].includes(run.state))
+      await Promise.all(stoppable.map((run) => manager.stop(run, 'stop', { userInitiated })))
+      return reply(stoppable.length > 0 ? `Stopped ${stoppable.length} subagent${stoppable.length === 1 ? '' : 's'}: ${stoppable.map((run) => run.id).join(', ')}.` : 'No subagents to stop.', stoppable)
+    }
+    const run = currentSessionId ? manager.find(ref, currentSessionId) : undefined
+    if (!run) return reply(unknownRunText(ref, runs), runs)
+    const outcome = await manager.stop(run, 'stop', { userInitiated })
+    return reply(outcome === 'stopped' ? `Stopped ${run.id}. It keeps its history: subagent_message resumes it.` : `${run.id} was not running.`, [run])
+  }
+
+  const send = async (ref: string, message: string, delivery: RunDelivery): Promise<ReturnType<typeof reply>> => {
+    if (!currentSessionId) return reply('No session is active.')
+    const result = await manager.send(ref, message, delivery, currentSessionId)
+    return reply(sendText(ref, result, ownRuns()), result.run ? [result.run] : [])
+  }
+
+  /** The calls that start nothing: status, cancel, and the removed or deprecated shapes. */
+  const otherReply = async (params: SubagentParamsStatic): Promise<ReturnType<typeof reply> | undefined> => {
+    if (params.status !== undefined) return statusReply(params.status)
+    if (params.cancel) return cancelReply(params.cancel, false)
+    if (params.chain !== undefined) return reply('chain was removed: start one subagent, wait for its notification, then start the next with what it reported.')
+    if (params.resume === undefined) return undefined
+    if (!params.task) return reply('Pass task with resume, or use subagent_message({to, message}).')
+    return send(params.resume, params.task, 'auto')
+  }
+
+  const launch = async (requests: LaunchRequest[], params: SubagentParamsStatic, ctx: ExtensionContext, owner: string): Promise<ReturnType<typeof reply>> => {
+    // Claude merges project agents into the default roster once the project is trusted.
+    const agentScope: AgentScope = params.agentScope ?? (isProjectApprovedSilently(ctx) ? 'both' : 'user')
+    const discovery = discoverAgents(ctx.cwd, agentScope)
+    const agentNames = requests.map((request) => request.agent)
+    const refusal = await checkProjectAgentGate(agentNames, params.confirmProjectAgents, discovery.agents, ctx, discovery.projectAgentsDir)
+    if (refusal) return reply(refusal)
+
+    // Read after the gate so an approval just granted there counts.
+    const projectApproved = isProjectApprovedSilently(ctx)
+    const context: LaunchContext = {
+      agents: discovery.agents,
+      defaultCwd: ctx.cwd,
+      skillRoots: skillDirs(ctx.cwd, os.homedir(), projectApproved),
+      availableModels: ctx.modelRegistry?.getAvailable?.() ?? [],
+      projectApproved,
+      ownerSessionId: owner,
+      sessionRoot,
+    }
+    const lines: string[] = []
+    const started: Run[] = []
+    for (const request of requests) {
+      const spec = await prepareLaunch(request, context)
+      if ('error' in spec) {
+        lines.push(requests.length > 1 ? `[${request.agent}] not started: ${spec.error}` : spec.error)
+        continue
+      }
+      const run = manager.launch(spec)
+      started.push(run)
+      lines.push(launchedText(run, manager.config.maxLive))
+    }
+    return reply(lines.join('\n'), started)
+  }
 
   pi.registerTool({
     name: 'subagent',
     label: 'Subagent',
     description: [
-      'Delegate tasks to specialized subagents with isolated context.',
-      'Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).',
-      'Single mode also supports background: true for long tasks; a notification arrives on completion and {status: true} lists runs.',
+      'Start specialized subagents with isolated context. Every subagent runs in the background: this returns at once with its id, and a notification arrives each time it finishes a turn (do not poll status or guess results; end your turn if you need the result).',
+      'Start one with {agent, task} (optionally name), several independent ones with tasks: [...].',
+      'Talk to a running or finished subagent with subagent_message; it keeps its full history.',
+      'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
+      'To run steps in sequence, start the next subagent after the previous one reports.',
       'Agents come from ~/.claude/agents and ~/.pi/agent/agents, plus project .claude/agents and .pi/agents once the project is trusted.',
-      'agentScope: "user" or "project" narrows to one source.',
     ].join(' '),
     parameters: SubagentParams,
 
-    async execute(_toolCallId, params, signal, onUpdate, ctx) {
-      // Claude merges project agents into the default roster (project wins on a name
-      // clash), and the roster above advertises them under the same approval check,
-      // so a default call can reach every agent it lists. An explicit agentScope
-      // still narrows or widens; the invocation gate below applies either way.
-      const agentScope: AgentScope = params.agentScope ?? (isProjectApprovedSilently(ctx) ? 'both' : 'user')
-      // Children carry PI_CODE_SUBAGENT; without this check they could spawn
-      // grandchildren without limit.
-      if (process.env.PI_CODE_SUBAGENT) {
-        return {
-          content: [{ type: 'text', text: 'Nested subagent runs are not allowed: this session is already a subagent.' }],
-          details: { mode: 'single', agentScope, projectAgentsDir: null, results: [] },
-        }
-      }
-      const discovery = discoverAgents(ctx.cwd, agentScope)
-      const agents = discovery.agents
-
-      const { hasChain, hasTasks, modeCount } = requestedModes(params)
-
-      const makeDetails =
-        (mode: 'single' | 'parallel' | 'chain') =>
-        (results: SingleResult[]): SubagentDetails => ({
-          mode,
-          agentScope,
-          projectAgentsDir: discovery.projectAgentsDir,
-          results,
-        })
-
-      const registryResult = backgroundRegistryResult(params, pi, notifyBackgroundCompletion, makeDetails)
-      if (registryResult) return registryResult
-
-      if (modeCount !== 1) return invalidModeResult(agents, makeDetails)
-
-      // Gate repo-controlled project agents before any run (background included).
-      const gateResult = await checkProjectAgentGate(params, agents, ctx, discovery.projectAgentsDir, gateModeOf(hasChain, hasTasks), makeDetails)
-      if (gateResult) return gateResult
-
-      // Project skills only preload and project/local agent memory stores only load
-      // once the project is approved, matching the gate the skills extension applies
-      // to discovery itself. Read after the project-agent gate above so an approval
-      // the user just granted there counts.
-      const projectApproved = isProjectApprovedSilently(ctx)
-      const skillRoots = skillDirs(ctx.cwd, os.homedir(), projectApproved)
-      // Tier aliases resolve against what this user is authenticated for; an
-      // unavailable tier still falls back to the session model.
-      const availableModels = ctx.modelRegistry?.getAvailable?.() ?? []
-
-      if (wantsBackground(params, agents)) return runBackgroundMode(params, { agents, defaultCwd: ctx.cwd, pi, deliver: results.deliver, makeDetails, skillRoots, availableModels, projectApproved })
-
-      const mode: ModeContext = {
-        agents,
-        defaultCwd: ctx.cwd,
-        signal,
-        onUpdate,
-        makeDetails,
-        skillRoots,
-        availableModels,
-        projectApproved,
-        onPhase: (phase, agentType, agentId, lastAssistantMessage) => pi.events.emit(SUBAGENT_CHANNEL, { phase, agentType, agentId, ...(lastAssistantMessage === undefined ? {} : { lastAssistantMessage }) }),
-      }
-
-      return runForegroundMode(params, mode)
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (process.env.PI_CODE_SUBAGENT) return reply('Nested subagent runs are not allowed: this session is already a subagent.')
+      const other = await otherReply(params)
+      if (other) return other
+      const requests = launchRequests(params)
+      if (typeof requests === 'string') return reply(requests)
+      const owner = currentSessionId
+      if (!owner) return reply('No session is active.')
+      const duplicate = duplicateName(requests, manager.list(owner))
+      if (duplicate) return reply(`A subagent named "${duplicate}" already exists in this session; pick another name.`)
+      return launch(requests, params, ctx, owner)
     },
 
-    renderCall(args, theme, _context) {
-      // No tag when the call left the scope to the contextual default: the label
-      // cannot know here whether that resolved to user or both.
-      const scope = args.agentScope
-      if (args.chain && args.chain.length > 0) return renderChainCall(args.chain, scope, theme)
-      if (args.tasks && args.tasks.length > 0) return renderParallelCall(args.tasks, scope, theme)
-      return renderSingleCall(args.agent, args.task, scope, theme)
+    renderCall(args, theme) {
+      return new Text(theme.fg('toolTitle', theme.bold('subagent ')) + callSummary(args, theme), 0, 0)
     },
 
-    renderResult(result, { expanded }, theme, _context) {
-      const details = result.details as SubagentDetails | undefined
-      if (!details || details.results.length === 0) {
-        const text = result.content[0]
-        return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
-      }
-
-      const mdTheme = getMarkdownTheme()
-
-      if (details.mode === 'single' && details.results.length === 1) return renderSingleResult(details.results[0], expanded, theme, mdTheme)
-      if (details.mode === 'chain') return renderChainResult(details.results, expanded, theme, mdTheme)
-      if (details.mode === 'parallel') return renderParallelResult(details.results, expanded, theme, mdTheme)
-
+    renderResult(result) {
       const text = result.content[0]
       return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
     },
   })
 
-  // Claude's /tasks: background-run status at a glance, returning immediately without
-  // interrupting the agent; the only other way to see these is to ask the model.
+  pi.registerTool({
+    name: 'subagent_message',
+    label: 'Subagent message',
+    description: [
+      'Send a message to a subagent you started (by id or name), to answer its question or change what it is doing.',
+      'A running subagent reads it before its next model call; an idle one starts working on it; one whose process was closed is restored with its full history.',
+      'delivery: "follow_up" waits until its current work is done; "interrupt" aborts its current step first.',
+      'The reply arrives as a notification when it finishes the turn; do not poll.',
+    ].join(' '),
+    parameters: SubagentMessageParams,
+
+    async execute(_toolCallId, params) {
+      return send(params.to, params.message, params.delivery ?? 'auto')
+    },
+
+    renderCall(args, theme) {
+      const delivery = args.delivery && args.delivery !== 'auto' ? theme.fg('muted', ` [${args.delivery}]`) : ''
+      return new Text(`${theme.fg('toolTitle', theme.bold('message '))}${theme.fg('accent', args.to)}${delivery}\n  ${theme.fg('dim', preview(args.message))}`, 0, 0)
+    },
+
+    renderResult(result) {
+      const text = result.content[0]
+      return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
+    },
+  })
+
+  // Claude's /tasks: subagents and background shells at a glance, plus send and stop.
   pi.registerCommand('tasks', {
-    description: 'Show background subagent runs and shell commands',
-    handler: async (_args, ctx) => /* NOSONAR typescript:S7503 - pi types a command handler as returning Promise<void> */ {
-      // Claude's /tasks shows "running shells and subagents" together; the shells come
-      // from the background-bash extension's registry.
+    description: 'Background subagents and shells: /tasks, /tasks send <id|name> <message>, /tasks stop <id|name|all>',
+    handler: async (args, ctx) => {
+      const [verb, ref, ...rest] = args.trim().split(/\s+/)
+      if (verb === 'send') {
+        if (!ref || rest.length === 0) {
+          ctx.ui.notify('Usage: /tasks send <id|name> <message>', 'warning')
+          return
+        }
+        const result = await send(ref, rest.join(' '), 'auto')
+        ctx.ui.notify(result.content[0].text, 'info')
+        return
+      }
+      if (verb === 'stop') {
+        if (!ref) {
+          ctx.ui.notify('Usage: /tasks stop <id|name|all>', 'warning')
+          return
+        }
+        const result = await cancelReply(ref, true)
+        ctx.ui.notify(result.content[0].text, 'info')
+        return
+      }
       const shells = shellsStatusText(allShells())
-      const runs = tasksStatusText(allBackgroundRuns())
+      const runs = statusListText(ownRuns(), Date.now())
       ctx.ui.notify(shells ? `${runs}\n\nBackground shells:\n${shells}` : runs, 'info')
     },
   })
 
-  // Claude's /agents: the discovered roster with sources and paths. Approval is read
-  // silently, like the roster above: project agents list only once the project is trusted.
+  // Claude's /agents: the discovered roster with sources and paths.
   pi.registerCommand('agents', {
     description: 'List discovered subagents and where they come from',
     handler: async (_args, ctx) => /* NOSONAR typescript:S7503 - pi types a command handler as returning Promise<void> */ {

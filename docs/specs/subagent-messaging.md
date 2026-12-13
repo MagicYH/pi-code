@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 版本 | v3（可实现版）。v1/v2 是方案讨论稿，已被本版取代 |
-| 状态 | 待评审，未实现 |
+| 状态 | 已实现（P0–P2）。实现与本文的出入见附录 A |
 | 适用 | pi-code `extensions/subagent/`，pi `@earendil-works/pi-coding-agent` 1.8.0 |
 | 参考 | Claude Code 的 `Agent` / `SendMessage` / `TaskStop`；[KristjanPikhof/pi-agents-team](https://github.com/KristjanPikhof/pi-agents-team) |
 
@@ -670,7 +670,7 @@ pump():                                                 // 任何子进程退出
 
 ### 9.4 判断是否还有后台进程
 
-- Linux / macOS：子进程以 `detached` 启动，进程组 id 等于它的 pid。执行 `ps -A -o pgid=,pid=`，统计 pgid 等于该 pid、而 pid 不等于它本身的行数，大于 0 即为有；
+- Linux / macOS：~~按进程组统计~~（P0 V5b 否定了这个做法：pi 的 bash 工具把每条命令放进它自己的进程组）。实现改为执行 `ps -A -o pid=,ppid=`，沿 ppid 统计该 pid 的后代进程，大于 0 即为有，见附录 A；
 - Windows：不检测，结果视为"未知"，排序时当作 false，也不附加"后台进程已结束"的提示；
 - 检测失败视为"未知"。
 
@@ -1016,6 +1016,8 @@ pi 1.8.0 列出和查找会话时只扫描会话目录**顶层**的 `*.jsonl`（
 
 P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退出、把通知送进最后一轮）。没有的话，就采用上面的做法。
 
+> **实现（附录 A）：** V6 找到了更好的办法，上面的“在 execute 内等待”没有采用。print/json 模式下，`agent_end` 处理函数等待本会话的子 agent（最多 10 分钟），每有一批通知就以 `followUp` 方式交回主 agent，主 agent 处理完再退出。工具调用本身仍然立即返回。
+
 ## 17. 配置项
 
 | 环境变量 | 默认 | 说明 |
@@ -1114,3 +1116,35 @@ P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退
 2. 冒烟脚本的时间线符合 §11 的各张时序图；
 3. `npm run lint`、`npm run typecheck`、`npm test` 全部通过；
 4. 文档已更新。
+
+## 附录 A：P0 验证结果与实现出入
+
+### A.1 P0 验证结果
+
+在真实 pi 1.8.0 上用一个假模型（faux provider）扩展做的验证：
+
+| ID | 结果 |
+|---|---|
+| V1 | ✓ 对空闲子进程发 `prompt`，`streamingBehavior` 无论是 `steer` 还是 `followUp`，disposition 都是 `started`，并立即产生 `agent_start` |
+| V2 | ✓ steer 在当前一批工具执行完、下一次调用模型前送达；followUp 在整轮结束后送达 |
+| V3 | ✓ `abort` 立即中断正在运行的 bash |
+| V4 | `agent_settled` 先于 `abort` 的响应到达。另外，abort 之后 pi 会补发一条内容为空、`stopReason: "aborted"` 的 assistant `message_end`，它不能计为一轮（run-events.ts 已处理） |
+| V5 | ✓ 关闭 stdin 后子进程约 10 ms 内退出 |
+| V5b | ✗ pi 的 bash 工具以 detached 方式运行每条命令，每条命令自成进程组，按进程组判断后台进程的做法不成立；改为沿 ppid 遍历（§9.4）。用 `&` 脱离的进程会被 init 收养，无法追踪 |
+| V6 | ✓ print/json 模式下，`agent_end` 处理函数可以 await，之后用 `sendMessage(..., {triggerTurn: true, deliverAs: "followUp"})` 交回的消息会在退出前被主 agent 处理。§16.3 据此改写 |
+| V7 | ✓ 16 处 `ctx.hasUI` 改为 `hasHumanUI(ctx)`，子进程中按 print 模式行事 |
+| V8 | 空闲子进程 RSS：不加载 pi-code 约 109 MB，加载 pi-code 约 149 MB |
+| V9 | ✗ `pi.registerShortcut` 存在，但不支持组合键序列，“Ctrl+X Ctrl+K 停止全部”没有实现；用 `/tasks stop all` 代替 |
+
+### A.2 实现与正文的出入
+
+- **§9.4 后台进程判断：** 用 ppid 遍历代替进程组，原因见 V5b。
+- **§16.3 非交互模式：** 用 `agent_end` 等待代替“在 execute 内等待”，原因见 V6。
+- **§16.2 快捷键：** 未实现，原因见 V9。
+- **S-1 的时机：** 正文中 run 在首个 `prompt` 的响应到达后才进入 running。实测在负载高时，子进程整轮的事件（直到 `agent_settled`）可能与该响应在同一次读取中到达，`agent_settled` 会在 run 仍为 starting 时被处理、被当作无主的 settle 丢弃，run 从此卡在 running。实现改为发送首个 `prompt` 之前就进入 running 并建立 segment。
+- **通知在途：** 一轮结束后 run 先进入 idle，通知要等 `get_session_stats` 返回上下文占用后才进入通知队列。这段时间内该 run 仍计入 `activeCount`，否则 print 模式的等待会看到“没有活跃的子 agent、也没有待发通知”而提前结束，丢失结果。
+- **待处理消息：** 处于 closing 或 parked、但已收到消息的 run 也计入 `activeCount`。它马上就会重建并开始工作；不计入的话，print 模式的主进程会在它回复之前退出（用真实 pi、`PI_CODE_SUBAGENT_IDLE_TTL_MS=0` 端到端复现）。
+- **`whenPending`：** 只在新通知到达时 resolve。若队列里已有别的会话的通知就立即 resolve，等待循环会在微任务里空转，压住负责投递的定时器。
+- **测试替身：** `tests/fixtures/fake-pi-rpc.mjs` 实现了管理器用到的 RPC 子集（含真实的会话文件），§19 的测试都跑在它上面。
+- **端到端验证：** 用真实 pi 1.8.0 作父进程（`pi -p`，加载 pi-code）和子进程，模型换成脚本化的 faux provider，跑通了“派出 → 子 agent 用 bash 干活 → `NEEDS_INPUT` 提问 → 主 agent 用 `subagent_message` 回答 → 子 agent 完成 → 主 agent 汇报”，包括空闲关闭后用 `--session` 重建的路径。子 agent 会话写在 `subagents/<父会话 id>/` 下。
+

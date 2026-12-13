@@ -1,0 +1,288 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { countDescendants, hasDescendants } from '../extensions/subagent/descendants.ts'
+import { BATCH_MAX_MS, BATCH_WINDOW_MS, Notifier } from '../extensions/subagent/notifier.ts'
+import { cannotResumeText, formatDuration, launchedText, notificationText, sendResultText, stateSummary, statusDetailText, statusListText, unknownRunText } from '../extensions/subagent/registry-text.ts'
+import { foldEvent, needsInputOf } from '../extensions/subagent/run-events.ts'
+import type { Notice } from '../extensions/subagent/run-manager.ts'
+import { emptyUsage, type LastResult, type Run, visibleState } from '../extensions/subagent/run-types.ts'
+
+function makeRun(over: Partial<Run> = {}): Run {
+  return {
+    id: 'sa-1a2b3c4d',
+    agent: 'Explore',
+    agentSource: 'builtin',
+    task: 'find the auth code',
+    ownerSessionId: 's1',
+    state: 'idle',
+    spawn: { command: 'pi', baseArgs: [], cwd: '/w', env: {} },
+    session: { id: 'x', dir: '/d', file: '/d/x.jsonl' },
+    generation: 1,
+    pending: [],
+    usage: { ...emptyUsage(), turns: 4, cost: 0.123 },
+    textTail: '',
+    activity: [],
+    queue: { steering: [], followUp: [] },
+    messagesReceived: 0,
+    remindedAt: 0,
+    createdAt: 0,
+    lastActiveAt: 0,
+    stderrTail: '',
+    ...over,
+  }
+}
+
+const result = (over: Partial<LastResult> = {}): LastResult => ({ outcome: 'completed', text: 'all done', endedAt: 0, usage: { ...emptyUsage(), input: 15000, output: 3200, cost: 0.04 }, turns: 6, toolCalls: 12, durationMs: 92_000, ...over })
+
+const segment = (run: Run, over: Partial<Extract<Notice, { kind: 'segment' }>> = {}): Notice => ({ kind: 'segment', run, result: result(), lostBackgroundProcesses: false, reminder: false, unsolicited: false, ...over })
+
+describe('notification text', () => {
+  it('renders one run per section with usage, input requests and next steps', () => {
+    const run = makeRun({ name: 'auth-explorer', worktree: { dir: '/wt', branch: 'agent/x' } as never, messagesReceived: 20 })
+    const text = notificationText([segment(run, { contextPercent: 23.4, lostBackgroundProcesses: true, reminder: true, result: result({ text: 'found it\nNEEDS_INPUT: legacy too?', needsInput: 'legacy too?' }) })], '2 running, 1 idle', () => true)
+    expect(text).toContain('<subagent-notification>')
+    expect(text).toContain('[sa-1a2b3c4d] name=auth-explorer agent=Explore — turn completed')
+    expect(text).toContain('Usage this turn: 6 turns, 18k tokens, $0.04, 12 tool calls, 1m32s. Context: 23%.')
+    expect(text).toContain('Needs your input: yes — "legacy too?"')
+    expect(text).toContain('background processes were ended')
+    expect(text).toContain('isolated worktree at /wt (branch agent/x)')
+    expect(text).toContain('exchanged 20 messages')
+    expect(text).toContain('--- subagent output ---\nfound it')
+    expect(text).toContain('subagent_message({to: "sa-1a2b3c4d"')
+    expect(text).toContain('Other subagents: 2 running, 1 idle.')
+  })
+
+  it('names each outcome, caps long output and reports crashes and user stops', () => {
+    const run = makeRun()
+    const outcomes = ['error', 'partial', 'aborted'] as const
+    for (const outcome of outcomes) {
+      const text = notificationText([segment(run, { unsolicited: true, result: result({ outcome, errorMessage: 'boom', text: '' }) })], 'none', () => true)
+      expect(text).toContain('a turn it started on its own')
+      expect(text).toContain('(no text output)')
+    }
+    expect(notificationText([segment(run, { result: result({ outcome: 'error', errorMessage: 'boom' }) })], 'none', () => true)).toContain('error: boom')
+    const long = notificationText([segment(run, { result: result({ text: 'x'.repeat(10_000) }) })], 'none', () => true)
+    expect(long).toContain('[output truncated at 4 KB')
+    const crash = notificationText([{ kind: 'crashed', run, error: 'exited (code 1)', stderrTail: `${'é'.repeat(2000)}tail` }], 'none', () => false)
+    expect(crash).toContain('failed: exited (code 1)')
+    expect(crash).toContain('tail')
+    expect(crash).toContain('cannot be resumed')
+    expect(notificationText([{ kind: 'crashed', run, error: 'x', stderrTail: '' }], 'none', () => true)).toContain('Its session survived')
+    expect(notificationText([{ kind: 'user-stop', run }], 'none', () => true)).toContain('stopped by the user')
+  })
+})
+
+describe('status text', () => {
+  it('lists runs in aligned columns', () => {
+    const runs = [makeRun({ name: 'auth', state: 'running' }), makeRun({ id: 'sa-99999999', state: 'crashed', error: 'startup timeout', last: result({ needsInput: 'q' }) })]
+    const text = statusListText(runs, 70_000)
+    const lines = text.split('\n')
+    expect(lines[0]).toMatch(/^ID\s+NAME\s+AGENT\s+STATE\s+LAST\s+TURNS\s+COST\s+AGE$/)
+    expect(lines[1]).toMatch(/^sa-1a2b3c4d\s+auth\s+Explore\s+running\s+-\s+4\s+\$0\.12\s+1m10s$/)
+    expect(lines[2]).toContain('failed')
+    expect(lines[2]).toContain('needs-input')
+    expect(lines[2]).toContain('(startup timeout)')
+    expect(statusListText([], 0)).toBe('No subagents in this session.')
+  })
+
+  it('details one run', () => {
+    const run = makeRun({
+      state: 'running',
+      segment: { startedAt: 0, turns: 2, toolCalls: 1, usage: { ...emptyUsage(), cost: 0.02 }, unsolicited: false, lastText: '' },
+      currentTool: { name: 'bash', startedAt: 45_000, preview: 'bash npm test' },
+      activity: [
+        { at: 0, kind: 'tool', text: 'read a.ts', done: true },
+        { at: 0, kind: 'tool', text: 'bash false', done: true, error: true },
+        { at: 0, kind: 'tool', text: 'bash npm test' },
+        { at: 0, kind: 'retry', text: 'retry 1: overloaded' },
+      ],
+      queue: { steering: ['s'], followUp: [] },
+      pending: [{ text: 'p', delivery: 'auto', receivedAt: 0 }],
+      textTail: `${'x'.repeat(5000)}END`,
+      error: 'earlier failure',
+      last: result({ needsInput: 'which?' }),
+      worktree: { dir: '/wt', branch: 'b' } as never,
+      task: 'y'.repeat(300),
+    })
+    const text = statusDetailText(run, 70_000, 31)
+    expect(text).toContain('sa-1a2b3c4d (Explore) — running for 1m10s')
+    expect(text).toContain('Current tool: bash npm test (running 25s)')
+    expect(text).toContain('Recent tools: read a.ts ✓; bash false ✗; bash npm test …')
+    expect(text).toContain('Recent events: retry 1: overloaded')
+    expect(text).toContain('Queued messages: steering 1, follow-up 0, waiting for the process 1')
+    expect(text).toContain('Usage: this turn 2 turns $0.02; total 4 turns $0.12; context 31%')
+    expect(text).toContain('needs input: "which?"')
+    expect(text).toContain('Session file: /d/x.jsonl')
+    expect(text).toContain('Worktree: /wt (branch b)')
+    expect(text).toContain('Error: earlier failure')
+    expect(text.endsWith('END')).toBe(true)
+    expect(text).toContain('…')
+    expect(statusDetailText(makeRun({ state: 'idle', lastActiveAt: 0 }), 5000)).toContain('idle for 5s')
+    expect(statusDetailText(makeRun({ state: 'queued' }), 5000)).toContain('— queued')
+  })
+
+  it('answers launches, messages and errors', () => {
+    expect(launchedText(makeRun({ state: 'starting' }), 8)).toContain('Started subagent sa-1a2b3c4d (Explore) in the background')
+    expect(launchedText(makeRun({ state: 'queued', name: 'n' }), 8)).toContain('Queued subagent sa-1a2b3c4d (n, Explore): 8/8')
+    for (const outcome of ['steered', 'queued_follow_up', 'interrupting', 'prompted', 'resuming', 'queued'] as const) expect(sendResultText(makeRun(), outcome)).toContain('sa-1a2b3c4d')
+    expect(unknownRunText('x', [makeRun({ name: 'n' }), makeRun({ id: 'sa-2' })])).toBe('Unknown subagent "x". Known: sa-1a2b3c4d (n), sa-2.')
+    expect(unknownRunText('x', [])).toContain('Known: none')
+    expect(cannotResumeText(makeRun(), 'gone')).toBe('sa-1a2b3c4d cannot be resumed: gone. Start a new subagent.')
+  })
+
+  it('formats durations and summaries', () => {
+    expect(formatDuration(-5)).toBe('0s')
+    expect(formatDuration(59_999)).toBe('59s')
+    expect(formatDuration(3_725_000)).toBe('1h02m')
+    expect(stateSummary([])).toBe('none')
+    expect(stateSummary([{ state: 'running' }, { state: 'starting' }, { state: 'parked' }, { state: 'crashed' }])).toBe('2 running, 1 idle, 1 failed')
+    const states = ['queued', 'starting', 'running', 'idle', 'closing', 'parked', 'stopping', 'stopped', 'crashed'] as const
+    expect(states.map(visibleState)).toEqual(['queued', 'running', 'running', 'idle', 'idle', 'idle', 'stopping', 'stopped', 'failed'])
+  })
+})
+
+describe('Notifier', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('batches notices for 300 ms, at most 2 s, one message per owner', () => {
+    vi.useFakeTimers()
+    const delivered: Array<{ owner: string; text: string; options: unknown }> = []
+    const notifier = new Notifier({ deliver: (owner, text, options) => delivered.push({ owner, text, options }), others: (owner, reported) => `${owner}:${[...reported].join(',')}`, resumable: () => true, now: () => Date.now() })
+    const a = makeRun({ id: 'sa-a' })
+    const b = makeRun({ id: 'sa-b', ownerSessionId: 's2' })
+    notifier.push(segment(a))
+    expect(notifier.hasPending('s1')).toBe(true)
+    expect(notifier.hasPending('s2')).toBe(false)
+    vi.advanceTimersByTime(BATCH_WINDOW_MS - 50)
+    notifier.push({ kind: 'user-stop', run: b })
+    vi.advanceTimersByTime(BATCH_WINDOW_MS - 50)
+    expect(delivered).toHaveLength(0)
+    vi.advanceTimersByTime(100)
+    expect(delivered).toHaveLength(2)
+    expect(delivered[0]).toMatchObject({ owner: 's1', options: { wake: true, followUp: false } })
+    expect(delivered[0].text).toContain('Other subagents: s1:sa-a.')
+    expect(delivered[1]).toMatchObject({ owner: 's2', options: { wake: false } })
+    expect(notifier.hasPending()).toBe(false)
+
+    // A steady stream is flushed by the 2 s cap.
+    for (let elapsed = 0; elapsed < BATCH_MAX_MS; elapsed += 200) {
+      notifier.push(segment(a))
+      vi.advanceTimersByTime(200)
+    }
+    expect(delivered).toHaveLength(3)
+  })
+
+  it('flushes on demand as a follow-up, wakes waiters, and swallows a refused delivery', async () => {
+    const notifier = new Notifier({
+      deliver: () => {
+        throw new Error('disposed')
+      },
+      others: () => 'none',
+      resumable: () => true,
+      now: () => Date.now(),
+    })
+    const waiting = notifier.whenPending()
+    notifier.push(segment(makeRun()))
+    await waiting
+    // A notice already waiting does not resolve a new wait; only the next push does.
+    let resolved = false
+    void notifier.whenPending().then(() => {
+      resolved = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(resolved).toBe(false)
+    const seen: unknown[] = []
+    notifier.setDeps({ deliver: (_owner, _text, options) => seen.push(options) })
+    notifier.flush({ followUp: true })
+    expect(seen).toEqual([{ wake: true, followUp: true }])
+    notifier.push(segment(makeRun()))
+    notifier.reset()
+    expect(notifier.hasPending()).toBe(false)
+  })
+})
+
+describe('descendants', () => {
+  it('walks the tree by parent pid', () => {
+    const table = ' 10 1\n 11 10\n 12 11\n 13 1\n bogus\n 14 12\n 11 11\n'
+    expect(countDescendants(table, 10)).toBe(3)
+    expect(countDescendants(table, 13)).toBe(0)
+  })
+
+  it('answers unknown on Windows, for no pid, and when ps fails', async () => {
+    expect(await hasDescendants(5, 'win32')).toBeUndefined()
+    expect(await hasDescendants(0, 'linux')).toBeUndefined()
+    expect(await hasDescendants(5, 'linux', () => Promise.reject(new Error('no ps')))).toBeUndefined()
+    expect(await hasDescendants(5, 'linux', async () => '6 5\n')).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('finds a real child of this process', async () => {
+    const { spawn } = await import('node:child_process')
+    const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 5000)'], { stdio: 'ignore' })
+    try {
+      expect(await hasDescendants(process.pid)).toBe(true)
+    } finally {
+      child.kill()
+    }
+  })
+})
+
+describe('event folding', () => {
+  it('tracks tools, queue, retries, compaction and errors', () => {
+    const run = makeRun({ usage: emptyUsage() })
+    foldEvent(run, { type: 'tool_execution_start', toolName: 'bash', args: { command: 'npm   test' } }, 1)
+    expect(run.currentTool).toMatchObject({ name: 'bash', preview: 'bash npm test' })
+    foldEvent(run, { type: 'tool_execution_end', isError: true }, 2)
+    expect(run.currentTool).toBeUndefined()
+    expect(run.activity[0]).toMatchObject({ done: true, error: true })
+    foldEvent(run, { type: 'tool_execution_start', toolName: 'x', args: { a: 'b'.repeat(300) } }, 3)
+    expect(run.activity[1].text.endsWith('…')).toBe(true)
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    foldEvent(run, { type: 'tool_execution_start', toolName: 'y', args: circular }, 3)
+    foldEvent(run, { type: 'tool_execution_start', args: 'plain' }, 3)
+    foldEvent(run, { type: 'queue_update', steering: ['a'], followUp: 'bad' }, 4)
+    expect(run.queue).toEqual({ steering: ['a'], followUp: [] })
+    for (const event of [
+      { type: 'compaction_start', reason: 'overflow' },
+      { type: 'compaction_start' },
+      { type: 'compaction_end', aborted: true },
+      { type: 'compaction_end' },
+      { type: 'auto_retry_start', attempt: 1, errorMessage: 'overloaded' },
+      { type: 'auto_retry_end', success: false, finalError: 'gave up' },
+      { type: 'auto_retry_end', success: true },
+      { type: 'auto_retry_start' },
+      { type: 'extension_error', extensionPath: '/e.ts', error: 'bad' },
+      { type: 'extension_error' },
+      { type: 'ui_request_cancelled', method: 'confirm' },
+      { type: 'ui_notify' },
+      { type: 'rpc_bad_line' },
+      { type: 'message_end', message: { role: 'user' } },
+      { type: 'message_end' },
+      { type: 'something_else' },
+    ]) {
+      foldEvent(run, event, 5)
+    }
+    const text = run.activity.map((item) => item.text).join('\n')
+    expect(text).toContain('compacting context (overflow)')
+    expect(text).toContain('compaction aborted')
+    expect(text).toContain('retries exhausted: gave up')
+    expect(text).toContain('/e.ts: bad')
+    expect(text).toContain('dialog cancelled')
+  })
+
+  it('caps the activity log and the text tail', () => {
+    const run = makeRun({ usage: emptyUsage() })
+    for (let i = 0; i < 250; i++) foldEvent(run, { type: 'compaction_end' }, i)
+    expect(run.activity).toHaveLength(200)
+    for (let i = 0; i < 70; i++) foldEvent(run, { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'z'.repeat(1024) }] } }, i)
+    expect(run.textTail.length).toBe(64 * 1024)
+    expect(run.usage.turns).toBe(70)
+  })
+
+  it('finds a NEEDS_INPUT line', () => {
+    expect(needsInputOf('a\n  NEEDS_INPUT: which one?\nb')).toBe('which one?')
+    expect(needsInputOf('NEEDS_INPUT:')).toBe('(no question given)')
+    expect(needsInputOf('nothing here')).toBeUndefined()
+  })
+})

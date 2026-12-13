@@ -26,11 +26,10 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-
 import { type AgentToolResult, type BashOperations, type BashToolDetails, createBashToolDefinition, createLocalBashOperations, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, formatSize } from '@earendil-works/pi-coding-agent'
 import { type Static, Type } from 'typebox'
-
 import { type BackgroundShell, forgetShell, MAX_OUTPUT_BYTES, markBackground, registerShell, runningShells, setShellsListener, settleShell, shellCompletionText, shellOutputDir, shellSettings, shellsFooterText, stopAllShells, stopShell } from './internal/background-shells.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { sessionHasTurns, sessionMailbox } from './internal/session-mailbox.ts'
 
 /** BASH_DEFAULT_TIMEOUT_MS out of the box: two minutes. */
@@ -61,7 +60,7 @@ export function startsWithSleep(command: string): boolean {
 }
 
 export function backgroundAllowed(ctx: Pick<ExtensionContext, 'hasUI'>, env: NodeJS.ProcessEnv = process.env): boolean {
-  return ctx.hasUI && env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== '1'
+  return hasHumanUI(ctx) && env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== '1'
 }
 
 const formatSeconds = (ms: number): string => `${Math.round(ms / 100) / 10}s`
@@ -288,7 +287,7 @@ export default function backgroundBashExtension(pi: ExtensionAPI, limits: { maxO
 
   // The footer counts running background commands, as Claude's footer shows background tasks.
   const showFooter = (ctx: ExtensionContext): void => {
-    if (!ctx.hasUI) return
+    if (!hasHumanUI(ctx)) return
     const status = shellsFooterText(runningShells())
     ctx.ui.setStatus('background-shells', status === undefined ? undefined : ctx.ui.theme.fg('accent', status))
   }

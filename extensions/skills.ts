@@ -33,6 +33,7 @@ import { runAgent } from './internal/agent-run.ts'
 import { parseCommandFile } from './internal/command-file.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
 import { parseClaudeFrontmatter } from './internal/frontmatter.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { managedSettingsFile } from './internal/managed-settings.ts'
 import { capForContext } from './internal/output-guard.ts'
 import { installedPlugins, pluginComponentPath } from './internal/plugins.ts'
@@ -355,7 +356,7 @@ function skillOverrideFor(name: string, cwd: string, trusted: boolean): string |
  * invocation is swallowed with a notice. Undefined lets the invocation proceed. */
 function refusedByOverride(name: string, ctx: ExtensionContext, trusted: boolean): { action: 'handled' } | undefined {
   if (skillOverrideFor(name, ctx.cwd, trusted) !== 'off') return undefined
-  if (ctx.hasUI) ctx.ui.notify(`Skill "${name}" is turned off by skillOverrides in settings.`, 'info')
+  if (hasHumanUI(ctx)) ctx.ui.notify(`Skill "${name}" is turned off by skillOverrides in settings.`, 'info')
   return { action: 'handled' }
 }
 
@@ -370,7 +371,7 @@ const runningForks = new Set<string>()
  * invoke a forked skill while an earlier invocation of the same skill is still running". */
 function forkWaits(name: string, frontmatter: Record<string, unknown>, ctx: ExtensionContext): boolean {
   if (String(frontmatter.background).trim().toLowerCase() === 'false') return true
-  return !ctx.hasUI || process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS === '1' || runningForks.has(name)
+  return !hasHumanUI(ctx) || process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS === '1' || runningForks.has(name)
 }
 
 /** Where a forked skill's result goes: the session current when it completes, which after
@@ -485,7 +486,7 @@ function checkModelInvocation(name: string, parsed: ReturnType<typeof parseComma
 
 /** A notice for the user in any mode: the UI when there is one, stderr otherwise. */
 function notice(ctx: ExtensionContext, message: string, level: 'info' | 'warning'): void {
-  if (ctx.hasUI) ctx.ui.notify(message, level)
+  if (hasHumanUI(ctx)) ctx.ui.notify(message, level)
   else console.warn(message)
 }
 

@@ -39,6 +39,8 @@ const TOOL_NAMES: ToolNamePair[] = [
   { claude: 'WebSearch', pi: 'web_search' },
   // `Task` was renamed `Agent`; both spellings resolve, the payload reports `Agent`.
   { claude: 'Agent', pi: 'subagent', aliases: ['Task'] },
+  // Messages a running or idle subagent (Claude's SendMessage to a background agent).
+  { claude: 'SendMessage', pi: 'subagent_message' },
   { claude: 'AskUserQuestion', pi: 'question' },
   // Background bash commands; KillShell and KillBash are the tool's aliases in Claude.
   { claude: 'TaskStop', pi: 'task_stop', aliases: ['KillShell', 'KillBash'] },

@@ -11,10 +11,9 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { Readable } from 'node:stream'
+import type { Readable, Writable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Message } from '@earendil-works/pi-ai'
 import { withFileMutationQueue } from '@earendil-works/pi-coding-agent'
 import { cliSettings } from '../internal/cli-settings.ts'
@@ -22,8 +21,7 @@ import { killProcessTree } from '../internal/process-tree.ts'
 import { runSubagentStartHooks } from '../internal/subagent-hooks.ts'
 import { type AgentConfig, resolveModelAlias } from './agents.ts'
 import { agentHooksEnv, agentInvocationArgs, agentMemoryPromptSection, childPromptBody, taskWithStartContext, unresolvedToolsError, withMemoryTools } from './child.ts'
-import { getFinalOutput } from './render.ts'
-import type { SingleResult, SubagentDetails } from './types.ts'
+import type { SingleResult } from './types.ts'
 import { type AgentWorktree, cleanupAgentWorktree, createAgentWorktree } from './worktree.ts'
 export async function writePromptToTempFile(agentName: string, prompt: string): Promise<{ dir: string; filePath: string }> {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pi-subagent-'))
@@ -53,8 +51,6 @@ export function getPiInvocation(args: string[]): { command: string; args: string
   return { command: 'pi', args }
 }
 
-export type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void
-
 type AssistantMessage = Extract<Message, { role: 'assistant' }>
 
 function accumulateAssistantMessage(result: SingleResult, msg: AssistantMessage): void {
@@ -79,11 +75,7 @@ export interface RunAgentOptions {
   agentName: string
   task: string
   cwd?: string
-  step?: number
   signal?: AbortSignal
-  onUpdate?: OnUpdateCallback
-  makeDetails: (results: SingleResult[]) => SubagentDetails
-  onPhase?: SubagentPhaseSink
   /** The child's run id, set by the wrapper so the spawn env can carry it. */
   agentId?: string
   /** SubagentStart hook context, injected ahead of the child's first prompt. */
@@ -95,11 +87,6 @@ export interface RunAgentOptions {
   /** Whether repo-controlled config (a project/local agent memory store) may be read. */
   projectApproved?: boolean
 }
-
-/** Publishes a child run's start/stop for the hooks extension's SubagentStart/Stop.
- * The stop carries the run's final assistant text, which Claude's SubagentStop
- * delivers as last_assistant_message. */
-export type SubagentPhaseSink = (phase: 'start' | 'stop', agentType: string, agentId: string, lastAssistantMessage?: string) => void
 
 /** Append a note to the last assistant message that has text, the one getFinalOutput
  * returns, so the note rides the run's output instead of replacing it: a capped run
@@ -141,12 +128,13 @@ export function utf8Chunks(): (chunk: Buffer | string) => string {
  * the spawn() call site instead; catching it here, in one place with an explicit
  * return type, keeps the caller's non-null stdout/stderr narrowing that a bare
  * try/catch around an inline spawn() call loses. */
-export function spawnChild(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, platform: NodeJS.Platform = process.platform): { proc: ChildProcessByStdio<null, Readable, Readable> } | { error: Error } {
+export function spawnChild(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, platform: NodeJS.Platform = process.platform, stdin: 'ignore' | 'pipe' = 'ignore'): { proc: ChildProcessByStdio<Writable | null, Readable, Readable> } | { error: Error } {
   try {
     const proc = spawn(command, args, {
       ...options,
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // An RPC child reads its commands from stdin; a print-mode child gets none.
+      stdio: [stdin, 'pipe', 'pipe'],
       // Its own group, so an abort reaches grandchildren too: killing only the
       // direct child orphans a build or dev server the agent started. On Windows
       // `detached` means DETACHED_PROCESS: the child has no console, so every console
@@ -162,7 +150,7 @@ export function spawnChild(command: string, args: string[], options: { cwd: stri
       proc.on('error', () => {})
       return { error: new Error('spawn returned no stdio: the file descriptor limit is likely exhausted (EMFILE)') }
     }
-    return { proc }
+    return { proc: proc as ChildProcessByStdio<Writable | null, Readable, Readable> }
   } catch (error) {
     return { error: error as Error }
   }
@@ -212,24 +200,16 @@ export async function runSingleAgent(options: RunAgentOptions): Promise<SingleRe
       messages: [],
       stderr: toolsError,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-      step: options.step,
     }
   }
   const agentId = `fg-${randomUUID().slice(0, 8)}`
   // SubagentStart hooks run pre-spawn through the seam so their additionalContext
   // reaches the child before its first prompt.
   const startContexts = await runSubagentStartHooks(agent.name, agentId)
-  options.onPhase?.('start', agent.name, agentId)
-  let result: SingleResult | undefined
-  try {
-    result = await runSingleAgentInner({ ...options, agentId, startContexts })
-    return result
-  } finally {
-    options.onPhase?.('stop', agent.name, agentId, result ? getFinalOutput(result.messages) || undefined : undefined)
-  }
+  return runSingleAgentInner({ ...options, agentId, startContexts })
 }
 
-function unknownAgentResult(agents: AgentConfig[], agentName: string, task: string, step: number | undefined): SingleResult {
+function unknownAgentResult(agents: AgentConfig[], agentName: string, task: string): SingleResult {
   const available = agents.map((a) => `"${a.name}"`).join(', ') || 'none'
   return {
     agent: agentName,
@@ -239,15 +219,14 @@ function unknownAgentResult(agents: AgentConfig[], agentName: string, task: stri
     messages: [],
     stderr: `Unknown agent: "${agentName}". Available agents: ${available}.`,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-    step,
   }
 }
 
 async function runSingleAgentInner(options: RunAgentOptions): Promise<SingleResult> {
-  const { defaultCwd, agents, agentName, task, cwd, step, signal, onUpdate, makeDetails } = options
+  const { defaultCwd, agents, agentName, task, cwd, signal } = options
   const agent = agents.find((a) => a.name === agentName)
 
-  if (!agent) return unknownAgentResult(agents, agentName, task, step)
+  if (!agent) return unknownAgentResult(agents, agentName, task)
 
   const runCwd = cwd ?? defaultCwd
   // Claude's isolation: worktree gives the child an isolated copy of the repository.
@@ -265,7 +244,6 @@ async function runSingleAgentInner(options: RunAgentOptions): Promise<SingleResu
         messages: [],
         stderr: `isolation: worktree could not be created: ${created.error}`,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-        step,
       }
     }
     worktree = created
@@ -294,16 +272,6 @@ async function runSingleAgentInner(options: RunAgentOptions): Promise<SingleResu
     stderr: '',
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
     model: agent.model,
-    step,
-  }
-
-  const emitUpdate = () => {
-    if (onUpdate) {
-      onUpdate({
-        content: [{ type: 'text', text: getFinalOutput(currentResult.messages) || '(running...)' }],
-        details: makeDetails([currentResult]),
-      })
-    }
   }
 
   try {
@@ -354,10 +322,8 @@ async function runSingleAgentInner(options: RunAgentOptions): Promise<SingleResu
           const msg = event.message as Message
           currentResult.messages.push(msg)
           if (msg.role === 'assistant') onAssistantTurn(msg)
-          emitUpdate()
         } else if (event.type === 'tool_result_end') {
           currentResult.messages.push(event.message as Message)
-          emitUpdate()
         }
       }
 
@@ -387,7 +353,7 @@ async function runSingleAgentInner(options: RunAgentOptions): Promise<SingleResu
         cleanup()
         if (buffer.trim()) processLine(buffer)
         // A capped run was stopped by this module's own SIGTERM, which pi's print mode
-        // answers with exit 143: that is not the agent failing, as background.ts also holds.
+        // answers with exit 143: that is not the agent failing.
         resolve(currentResult.partial ? 0 : (code ?? 0))
       })
 

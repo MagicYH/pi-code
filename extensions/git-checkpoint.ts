@@ -22,6 +22,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, getAgentDir } from '@earendil-works/pi-coding-agent'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { readUserSetting } from './internal/settings-chain.ts'
 import { fileToolTarget } from './internal/tool-target.ts'
 import { contentText, errorMessage } from './internal/values.ts'
@@ -642,7 +643,7 @@ export default function gitCheckpointExtension(pi: ExtensionAPI) {
   pi.registerCommand('rewind', {
     description: 'Rewind code and/or conversation to a previous checkpoint',
     handler: async (_args, ctx) => {
-      if (!ctx.hasUI) return
+      if (!hasHumanUI(ctx)) return
       const ordered = [...checkpoints.values()].reverse()
       if (ordered.length === 0) {
         ctx.ui.notify('No checkpoints recorded yet', 'info')
@@ -658,7 +659,7 @@ export default function gitCheckpointExtension(pi: ExtensionAPI) {
 
   pi.on('session_before_fork', async (event, ctx) => {
     const checkpoint = checkpoints.get(event.entryId)
-    if (!checkpoint?.ref || !ctx.hasUI) return
+    if (!checkpoint?.ref || !hasHumanUI(ctx)) return
 
     const choice = await ctx.ui.select('Restore code state?', ['Yes, restore code to that point', 'No, keep current code'])
     if (choice?.startsWith('Yes')) {

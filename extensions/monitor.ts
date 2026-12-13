@@ -44,8 +44,8 @@ import { StringDecoder } from 'node:string_decoder'
 import * as piCodingAgent from '@earendil-works/pi-coding-agent'
 import { type AgentToolResult, type BashOperations, createBashToolDefinition, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, formatSize, getShellConfig, SettingsManager, type ShellConfig } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
-
 import { allShells, type BackgroundShell, commandPreview, MAX_OUTPUT_BYTES, registerShell, settleShell, shellOutputDir, shellSettings, stopAllShells, stopShell } from './internal/background-shells.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { killProcessTree } from './internal/process-tree.ts'
 import { sessionHasTurns, sessionMailbox } from './internal/session-mailbox.ts'
 
@@ -250,7 +250,7 @@ function defaultToolsName(ctx: Pick<ExtensionContext, 'cwd' | 'isProjectTrusted'
 }
 
 export function monitorAllowed(ctx: Pick<ExtensionContext, 'hasUI'>): string | undefined {
-  if (!ctx.hasUI) return 'Monitor is unavailable in a session without a UI (print or json mode, or a subagent): no later turn could receive its events. Run the command with bash instead.'
+  if (!hasHumanUI(ctx)) return 'Monitor is unavailable in a session without a UI (print or json mode, or a subagent): no later turn could receive its events. Run the command with bash instead.'
   return undefined
 }
 

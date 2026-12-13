@@ -17,6 +17,7 @@ import type { AssistantMessage, TextContent } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent'
 import { Key } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
+import { hasHumanUI } from '../internal/human-ui.ts'
 
 import { PLAN_MODE_CHANNEL } from '../internal/plan-mode-state.ts'
 import { extractTodoItems, isSafeCommand, markCompletedSteps, planToTodos, restoredPlanState, type TodoItem } from './utils.ts'
@@ -421,7 +422,7 @@ After completing a step, include a [DONE:n] tag in your response.`,
       return
     }
 
-    if (!planModeEnabled || !ctx.hasUI) return
+    if (!planModeEnabled || !hasHumanUI(ctx)) return
 
     // Prefer an explicitly submitted plan; fall back to extracting from prose
     if (!planFromTool) {

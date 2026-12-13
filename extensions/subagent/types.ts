@@ -1,11 +1,9 @@
 /**
- * The result shapes the subagent tool produces and its renderers read. They live apart
- * from both so neither has to import the other.
+ * The result of a synchronous print-mode child run (run.ts), which agent hooks and
+ * fork skills use.
  */
 
 import type { Message } from '@earendil-works/pi-ai'
-
-import type { AgentScope } from './agents.ts'
 
 export interface UsageStats {
   input: number
@@ -28,14 +26,6 @@ export interface SingleResult {
   model?: string
   stopReason?: string
   errorMessage?: string
-  step?: number
   /** Claude's partial marker: the run stopped at its maxTurns limit. */
   partial?: boolean
-}
-
-export interface SubagentDetails {
-  mode: 'single' | 'parallel' | 'chain'
-  agentScope: AgentScope
-  projectAgentsDir: string | null
-  results: SingleResult[]
 }
