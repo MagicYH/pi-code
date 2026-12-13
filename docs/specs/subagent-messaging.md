@@ -408,7 +408,6 @@ class RpcCommandError extends Error { kind: 'timeout' | 'exited' | 'rejected' | 
 | 命令 | 用途 | 超时 |
 |---|---|---|
 | `get_state` | 握手；重建校验 | 15 s |
-| `set_steering_mode` | 握手后设为 `all` | 5 s |
 | `prompt` | 首个任务、空闲时的消息、运行中插入的消息（§7.1） | 30 s（只等"被接受"，不等这一轮结束） |
 | `clear_queue` | interrupt 和停止前清空队列 | 5 s |
 | `abort` | interrupt、maxTurns、停止 | 15 s（pi 要等子 agent 停下来才响应） |
@@ -470,7 +469,6 @@ startChild(run, mode):                                   // mode: 'fresh' | 'reb
     st.sessionFile !== run.session.file 或 st.messageCount === 0 → crashed（S-3）
   else:
     run.session.file = st.sessionFile                    // 实测：首条消息之前就能拿到路径
-  await child.call({type:'set_steering_mode', mode:'all'}, 5s)
   text = 组装首条输入（§7.2；fresh 时为 taskWithStartContext(task, startContexts)）
   r = await child.call({type:'prompt', message:text, streamingBehavior:'steer'}, 30s)
   r.disposition == 'handled' → crashed（S-2）
@@ -737,7 +735,6 @@ sequenceDiagram
   T-->>MA: "Started sa-1a2b… in background"（工具立即返回）
   RC->>C: {"type":"get_state"}
   C-->>RC: response（sessionFile…）
-  RC->>C: set_steering_mode all
   RC->>C: prompt(task, streamingBehavior:steer)
   C-->>RC: response {disposition:"started"}
   RM->>RM: starting → running
@@ -810,7 +807,7 @@ sequenceDiagram
   RM->>C2: spawn(baseArgs + --session <文件>)
   RM->>C2: get_state
   C2-->>RM: sessionFile 一致，messageCount=42
-  RM->>C2: set_steering_mode all；prompt(message)
+  RM->>C2: prompt(message)
   RM->>RM: starting → running
   C2-->>RM: … agent_settled
   RM->>MA: 通知
@@ -1055,7 +1052,7 @@ P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退
 
 `tests/fixtures/fake-pi-rpc.mjs`：一个实现了 pi RPC 子集的 Node 脚本，由环境变量 `FAKE_PI_SCRIPT`（JSON）控制行为，不需要模型：
 
-- 支持的命令：`get_state`（sessionFile、messageCount 持久化到一个 JSON 文件，以便模拟重建）、`set_steering_mode`、`prompt`（含 streamingBehavior 的排队语义：steer 在下一个"turn 边界"送达，followUp 在本轮结束后送达）、`clear_queue`、`abort`、`get_session_stats`；
+- 支持的命令：`get_state`（sessionFile、messageCount 持久化到一个 JSON 文件，以便模拟重建）、`prompt`（含 streamingBehavior 的排队语义：steer 在下一个"turn 边界"送达，followUp 在本轮结束后送达）、`clear_queue`、`abort`、`get_session_stats`；
 - 脚本可以配置的行为：
   - 每轮的 turn 数、每个 turn 的文本、用量、工具调用及其耗时；
   - 最终文本（含 `NEEDS_INPUT:`）；
@@ -1146,5 +1143,7 @@ P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退
 - **待处理消息：** 处于 closing 或 parked、但已收到消息的 run 也计入 `activeCount`。它马上就会重建并开始工作；不计入的话，print 模式的主进程会在它回复之前退出（用真实 pi、`PI_CODE_SUBAGENT_IDLE_TTL_MS=0` 端到端复现）。
 - **`whenPending`：** 只在新通知到达时 resolve。若队列里已有别的会话的通知就立即 resolve，等待循环会在微任务里空转，压住负责投递的定时器。
 - **测试替身：** `tests/fixtures/fake-pi-rpc.mjs` 实现了管理器用到的 RPC 子集（含真实的会话文件），§19 的测试都跑在它上面。
+- **不调用 `set_steering_mode`：** 正文要求握手后把子进程设为 `all`。端到端测试发现，pi 的 RPC `set_steering_mode` 会把 `"steeringMode"` 写进用户全局的 `settings.json`：既改变了用户自己的 pi 会话，并发启动的子进程还会在读这个文件时与写入竞争，偶尔读到不完整的设置、不加载扩展。现在子进程保持 pi 默认的 one-at-a-time：运行中连续插入的多条消息逐条在相邻的轮次边界送达，而不是一次全部送达。
 - **端到端验证：** 用真实 pi 1.8.0 作父进程（`pi -p`，加载 pi-code）和子进程，模型换成脚本化的 faux provider，跑通了“派出 → 子 agent 用 bash 干活 → `NEEDS_INPUT` 提问 → 主 agent 用 `subagent_message` 回答 → 子 agent 完成 → 主 agent 汇报”，包括空闲关闭后用 `--session` 重建的路径。子 agent 会话写在 `subagents/<父会话 id>/` 下。
-
+- **端到端测试：** `tests/subagent-e2e.test.ts` 把上述验证固化为自动化测试（4 个用例，约 15 s）：提问与回答、空闲关闭后重建、一次派出两个并等待两者、取消正在跑 bash 的子 agent 并确认其进程已结束。每个用例使用独立的 HOME 和 pi 配置目录，并移除模型提供方的环境变量，不会访问网络。
+- **pi 的并发启动问题：** 同一配置目录下同时启动多个 pi 时，由扩展注册的模型提供方（例如 faux）约有 1/15 的概率在启动时被判为不可用（“No API key found for the selected model”），顺序启动时不出现。pi 对扩展注册的提供方只做临时标记，而扩展加载前开始的可用性检查，在锁竞争下可能更晚完成并覆盖这个标记。在 `auth.json` 中为该提供方存一个 key 即可避免，端到端测试就是这样做的。内置提供方不受影响。

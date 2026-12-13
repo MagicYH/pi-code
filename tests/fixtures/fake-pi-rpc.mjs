@@ -197,9 +197,6 @@ async function handle(command) {
       if (env.FAKE_PI_NO_HANDSHAKE) return
       respond({ sessionFile: env.FAKE_PI_SESSION_FILE ?? sessionFile, messageCount: env.FAKE_PI_MESSAGE_COUNT ? Number(env.FAKE_PI_MESSAGE_COUNT) : messageCount(), isStreaming: running })
       return
-    case 'set_steering_mode':
-      respond()
-      return
     case 'get_session_stats':
       respond({ contextUsage: { percent: 12.5 } })
       return

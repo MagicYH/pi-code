@@ -140,7 +140,7 @@ describe('RpcChild', () => {
 
     const kill = startFake({ FAKE_PI_IGNORE_EOF: '1', FAKE_PI_IGNORE_TERM: '1' })
     // Give the fake time to install its SIGTERM handler.
-    await kill.child.call({ type: 'set_steering_mode', mode: 'all' }, 5000)
+    await kill.child.call({ type: 'get_state' }, 5000)
     const killInfo = await kill.child.shutdown({ graceMs: 100, termMs: 100 })
     expect(killInfo.signal).toBe('SIGKILL')
   })

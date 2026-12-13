@@ -46,7 +46,7 @@ export interface ManagerConfig {
   maxLive: number
   idleTtlMs: number
   retain: number
-  timeouts: { getState: number; steering: number; prompt: number; clearQueue: number; abort: number; stats: number; stopCommands: number }
+  timeouts: { getState: number; prompt: number; clearQueue: number; abort: number; stats: number; stopCommands: number }
   shutdown: { graceMs: number; termMs: number }
 }
 
@@ -54,7 +54,7 @@ export const DEFAULT_CONFIG: ManagerConfig = {
   maxLive: 8,
   idleTtlMs: 600_000,
   retain: 50,
-  timeouts: { getState: 15_000, steering: 5_000, prompt: 30_000, clearQueue: 5_000, abort: 15_000, stats: 2_000, stopCommands: 5_000 },
+  timeouts: { getState: 15_000, prompt: 30_000, clearQueue: 5_000, abort: 15_000, stats: 2_000, stopCommands: 5_000 },
   shutdown: { graceMs: 3_000, termMs: 5_000 },
 }
 
@@ -385,7 +385,8 @@ export class RunManager {
       } else if (state?.sessionFile) {
         run.session.file = state.sessionFile
       }
-      await child.call({ type: 'set_steering_mode', mode: 'all' }, this.config.timeouts.steering)
+      // No set_steering_mode: pi saves it to the user's global settings.json, which would
+      // change the user's own sessions and race with other children reading that file.
       if (!stillStarting()) return
       const messages = composePending(taken)
       const first = taken.some((m) => m.isTask) ? taskWithStartContext(messages, contexts) : [contexts.filter(Boolean).join('\n'), messages].filter(Boolean).join('\n\n')
