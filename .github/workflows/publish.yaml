@@ -67,6 +67,7 @@ jobs:
       attestations: write # persist the build provenance attestation
     outputs:
       tarball-name: ${{ steps.pack.outputs.tarball-name }}
+      package-spec: ${{ steps.pack.outputs.package-spec }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,9 +102,12 @@ jobs:
         id: pack
         run: |
           set -euo pipefail
-          npm pack
-          tarball=$(ls -1 pi-code-*.tgz | head -n1)
+          # A scoped name packs as <scope>-<name>-<version>.tgz, so take the file name
+          # npm reports rather than guessing it.
+          tarball=$(npm pack --json | jq -r '.[0].filename')
+          spec=$(node -p "const p = require('./package.json'); p.name + '@' + p.version")
           echo "tarball-name=$tarball" >> "$GITHUB_OUTPUT"
+          echo "package-spec=$spec" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
         id: attest
@@ -163,12 +167,11 @@ jobs:
       - name: Publish to npm
         env:
           TARBALL: ${{ needs.build.outputs.tarball-name }}
+          SPEC: ${{ needs.build.outputs.package-spec }}
         run: |
           set -euo pipefail
-          version="${TARBALL#pi-code-}"
-          version="${version%.tgz}"
-          if npm view "pi-code@${version}" version >/dev/null 2>&1; then
-            echo "pi-code@${version} is already published; skipping."
+          if npm view "$SPEC" version >/dev/null 2>&1; then
+            echo "$SPEC is already published; skipping."
             exit 0
           fi
           npm publish "$TARBALL"

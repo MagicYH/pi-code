@@ -1,6 +1,6 @@
 {
-  "name": "pi-code",
-  "version": "1.10.2",
+  "name": "@magicyh/pi-code",
+  "version": "2.0.0",
   "description": "Claude Code experience for the pi coding agent: reads your .claude config (rules, commands, skills, hooks, output styles, MCP servers, agents) and adds todo, checkpoints, memory, web, subagents, and goals",
   "keywords": [
     "pi",
@@ -20,17 +20,17 @@
     "todo"
   ],
   "license": "MIT",
-  "author": "ilovepixelart",
+  "author": "MagicYH",
   "type": "module",
   "files": [
     "extensions"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ilovepixelart/pi-code.git"
+    "url": "git+https://github.com/MagicYH/pi-code.git"
   },
-  "homepage": "https://github.com/ilovepixelart/pi-code#readme",
-  "bugs": "https://github.com/ilovepixelart/pi-code/issues",
+  "homepage": "https://github.com/MagicYH/pi-code#readme",
+  "bugs": "https://github.com/MagicYH/pi-code/issues",
   "pi": {
     "extensions": [
       "./extensions/claude-rules.ts",

@@ -11,9 +11,11 @@
 #   3. The SonarCloud quality-gate API - findings can be zero while the gate fails
 #      a condition such as new-code coverage.
 # The publish is verified against the registry, not the pipeline's exit code.
+# The SonarCloud checks (2 and 3) run only when SONAR_PROJECT_KEY names a project.
 set -u
 
-REPO_KEY=ilovepixelart_pi-code
+REPO_KEY=${SONAR_PROJECT_KEY:-}
+PACKAGE=$(node -p "require('./package.json').name")
 PR=${1:?pr number}
 VERSION=${2:?version}
 NOTES=${3:?release notes}
@@ -27,6 +29,10 @@ gate() {
     [ "$rc" -eq 8 ] || return "$rc"
     sleep 20
   done
+  if [ -z "$REPO_KEY" ]; then
+    echo "GATE-OK-$pr (no SonarCloud project)"
+    return 0
+  fi
   python3 ~/.claude/scripts/sonar-findings.py "$REPO_KEY" "$pr" \
     && [ "$(curl -s "https://sonarcloud.io/api/qualitygates/project_status?projectKey=$REPO_KEY&pullRequest=$pr" | python3 -c 'import json,sys; print(json.load(sys.stdin)["projectStatus"]["status"])')" = "OK" ] \
     && echo "GATE-OK-$pr"
@@ -68,7 +74,7 @@ wait_publish() {
 wait_npm() {
   local version=$1
   local deadline=$((SECONDS + 900))
-  until [ "$(npm view pi-code version 2>/dev/null)" = "$version" ]; do
+  until [ "$(npm view "$PACKAGE" version 2>/dev/null)" = "$version" ]; do
     if ((SECONDS >= deadline)); then
       echo "npm still does not serve $version 15m after a successful publish run" >&2
       return 1

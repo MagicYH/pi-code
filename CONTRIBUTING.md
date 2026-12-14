@@ -7,7 +7,7 @@ Thanks for helping improve pi-code. This is a pack of [pi](https://pi.dev) exten
 Requirements: Node `>=22.19` and `pi` on your `PATH`.
 
 ```bash
-git clone https://github.com/ilovepixelart/pi-code
+git clone https://github.com/MagicYH/pi-code
 cd pi-code
 npm install
 npm run check
@@ -56,8 +56,18 @@ Prefer it over doing the steps by hand, because the checks it runs are easy to s
 
 It starts from an unmerged pull request and merges it. A release for work already on `main` has to follow the same steps from the version bump onward.
 
+The SonarCloud checks run only when `SONAR_PROJECT_KEY` names a SonarCloud project; without it the gate relies on `gh pr checks` alone.
+
+By hand, for work already on `main`:
+
+1. Open a `release/x.y.z` pull request that only runs `npm version x.y.z --no-git-tag-version` and commits `package.json` and `package-lock.json`, and merge it once its checks pass.
+2. Create the GitHub release `vx.y.z` on that merge commit. The publish workflow refuses a tag that does not match `package.json`.
+3. Confirm with `npm view @magicyh/pi-code version`.
+
+The workflow publishes through npm trusted publishing (OIDC), so it needs no token. That is set up once, after the package exists on npm: the first version is published by hand with `npm login` and `npm publish --provenance=false` (provenance needs CI), then the package's npm settings get a trusted publisher for GitHub Actions, repository `MagicYH/pi-code`, workflow `publish.yaml`.
+
 ## Reporting bugs and security issues
 
-Open an issue for a bug or a feature idea. For anything security-sensitive, do not open a public issue: report it privately through [GitHub Security Advisories](https://github.com/ilovepixelart/pi-code/security/advisories/new), as described in [SECURITY.md](SECURITY.md).
+Open an issue for a bug or a feature idea. For anything security-sensitive, do not open a public issue: report it privately through [GitHub Security Advisories](https://github.com/MagicYH/pi-code/security/advisories/new), as described in [SECURITY.md](SECURITY.md).
 
 By contributing you agree to the [Code of Conduct](CODE_OF_CONDUCT.md) and that your work is licensed under the project's [MIT license](LICENSE).

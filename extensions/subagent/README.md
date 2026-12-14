@@ -46,7 +46,7 @@ subagent/
 
 ## Installation
 
-Installed with pi-code (`pi install npm:pi-code`); nothing to set up separately.
+Installed with pi-code (`pi install npm:@magicyh/pi-code`); nothing to set up separately.
 
 ## Security Model
 
