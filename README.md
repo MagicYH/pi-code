@@ -1,15 +1,9 @@
 # pi-code
 
-[![npm](https://img.shields.io/npm/v/pi-code)](https://www.npmjs.com/package/pi-code)
-[![npm](https://img.shields.io/npm/dt/pi-code)](https://www.npmjs.com/package/pi-code)
-[![GitHub](https://img.shields.io/github/license/ilovepixelart/pi-code)](https://github.com/ilovepixelart/pi-code/blob/main/LICENSE)
-\
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=ilovepixelart_pi-code&metric=coverage)](https://sonarcloud.io/summary/new_code?id=ilovepixelart_pi-code)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ilovepixelart_pi-code&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ilovepixelart_pi-code)
-\
-[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=ilovepixelart_pi-code&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=ilovepixelart_pi-code)
-[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=ilovepixelart_pi-code&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=ilovepixelart_pi-code)
-[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=ilovepixelart_pi-code&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=ilovepixelart_pi-code)
+[![npm](https://img.shields.io/npm/v/@magicyh/pi-code)](https://www.npmjs.com/package/@magicyh/pi-code)
+[![GitHub](https://img.shields.io/github/license/MagicYH/pi-code)](https://github.com/MagicYH/pi-code/blob/main/LICENSE)
+
+A fork of [ilovepixelart/pi-code](https://github.com/ilovepixelart/pi-code), published as `@magicyh/pi-code`. The main difference is [subagents](docs/subagents.md): every subagent runs in the background and can be messaged while it works (`subagent_message`); the chain and foreground modes are gone. Settings keys (`piCode.*`) and environment variables (`PI_CODE_*`) are the same as upstream, so an existing config keeps working. Install one of the two, not both: they register the same tools.
 
 Claude Code experience for the [pi](https://pi.dev) coding agent, in one package. Point pi at a project that already has a `.claude/` directory and it reads your existing config: rules, commands, skills, hooks, output styles, MCP servers, and agents. It also adds the Claude Code features pi lacks: a todo overlay, checkpoints, memory, web search, subagents, and goals.
 
@@ -24,18 +18,18 @@ pi `>=0.80.5` (0.99.x recommended) and Node `>=22.19` for current pi. On an olde
 ## Install
 
 ```bash
-pi install npm:pi-code       # from npm
-pi install -l npm:pi-code    # project-local instead, writes .pi/settings.json
+pi install npm:@magicyh/pi-code       # from npm
+pi install -l npm:@magicyh/pi-code    # project-local instead, writes .pi/settings.json
 ```
 
 Other sources:
 
 ```bash
-pi install git:github.com/ilovepixelart/pi-code
+pi install git:github.com/MagicYH/pi-code
 pi install ./pi-code         # local checkout, then /reload after edits
 ```
 
-One `pi install` and everything below loads on the next start. `pi list` shows what is installed, `pi config` toggles individual resources, and `pi update pi-code` upgrades it. Each feature is an extension under [`extensions/`](extensions).
+One `pi install` and everything below loads on the next start. `pi list` shows what is installed, `pi config` toggles individual resources, and `pi update npm:@magicyh/pi-code` upgrades it. Each feature is an extension under [`extensions/`](extensions).
 
 ## What it does
 
@@ -85,7 +79,7 @@ Extensions live in `extensions/`, tests in `tests/`. Install a local checkout wi
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the test and review conventions, and the release process, and the [Code of Conduct](CODE_OF_CONDUCT.md) for community expectations. Report security issues privately as described in [SECURITY.md](SECURITY.md). Release notes are on the [Releases page](https://github.com/ilovepixelart/pi-code/releases).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the test and review conventions, and the release process, and the [Code of Conduct](CODE_OF_CONDUCT.md) for community expectations. Report security issues privately as described in [SECURITY.md](SECURITY.md). Release notes are on the [Releases page](https://github.com/MagicYH/pi-code/releases).
 
 ## License
 

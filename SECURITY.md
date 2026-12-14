@@ -13,7 +13,7 @@ Security fixes are released only for the latest `1.x` version. Releases before `
 
 ## Reporting a vulnerability
 
-Report privately via [GitHub Security Advisories](https://github.com/ilovepixelart/pi-code/security/advisories/new). Please do not open a public issue for a security report. Include the affected pi-code and pi versions, a minimal reproduction, and the impact you believe the issue has.
+Report privately via [GitHub Security Advisories](https://github.com/MagicYH/pi-code/security/advisories/new). Please do not open a public issue for a security report. Include the affected pi-code and pi versions, a minimal reproduction, and the impact you believe the issue has.
 
 - **Acknowledgement:** within 7 days of the report.
 - **Triage and fix window:** targeted within 30 days for confirmed issues, depending on severity and complexity.
