@@ -180,6 +180,38 @@ export function agentInvocationArgs(agent: AgentConfig, aliasModel?: string): st
   return args
 }
 
+/** Tools a subagent never gets: it cannot start subagents of its own (no recursion,
+ * docs/specs/subagent-messaging.md D-6) and has no human to ask a question. */
+export const CHILD_EXCLUDED_TOOLS = ['subagent', 'subagent_message', 'question']
+
+/** Appended to every subagent's system prompt: there is no human on the other end. */
+export const SUBAGENT_SYSTEM_NOTE = [
+  'You are running as a subagent. There is no human to ask.',
+  'If you are blocked and need a decision from the agent that delegated this task, end your final reply with a line `NEEDS_INPUT: <question>` (optionally listing options) and stop.',
+  'Otherwise state your assumptions and finish the task.',
+].join(' ')
+
+/** CLI args for an asynchronous child: `pi --mode rpc`, the agent's own args, the tools a
+ * child never gets merged into its exclusions, the parent's project trust decision
+ * (so the child never asks), and the subagent note. Session flags are added per spawn. */
+export function rpcBaseArgs(agent: AgentConfig, aliasModel: string | undefined, projectApproved: boolean): string[] {
+  const [, , , , ...rest] = agentInvocationArgs(agent, aliasModel)
+  const args: string[] = ['--mode', 'rpc']
+  let excluded = [...CHILD_EXCLUDED_TOOLS]
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--exclude-tools') {
+      excluded = [...rest[i + 1].split(','), ...excluded]
+      i++
+      continue
+    }
+    args.push(rest[i])
+  }
+  args.push('--exclude-tools', [...new Set(excluded)].join(','))
+  args.push(projectApproved ? '--approve' : '--no-approve')
+  args.push('--append-system-prompt', SUBAGENT_SYSTEM_NOTE)
+  return args
+}
+
 /** Claude's agent-frontmatter hooks ride to the child as env; the child's hooks
  * extension merges them for the run only (they die with the process, matching
  * "only while that subagent is running"). Stop converts to SubagentStop, the

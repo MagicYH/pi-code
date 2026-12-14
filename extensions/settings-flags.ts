@@ -18,6 +18,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { type CliFlags, type CliSettings, resolveCliSettingsOnce, setCliSettingsReader } from './internal/cli-settings.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 
 const MCP_CONFIG = '--mcp-config'
 
@@ -81,7 +82,7 @@ export default function settingsFlagsExtension(pi: ExtensionAPI) {
     for (const error of errors) ctx.ui.notify(error, 'error')
     // The session ends once the report has flushed: piped stderr is asynchronous on
     // some platforms, and an exit right after the write can lose the message.
-    const terminal = ctx.hasUI && process.stdout.isTTY === true
+    const terminal = hasHumanUI(ctx) && process.stdout.isTTY === true
     const end = terminal ? () => ctx.shutdown() : () => process.exit(1)
     const report = errors.map((error) => `pi-code: ${error}`).join('\n')
     process.stderr.write(`${report}\n`, end)

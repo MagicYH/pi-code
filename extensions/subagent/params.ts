@@ -1,24 +1,19 @@
 /**
- * The subagent tool schema and the result types derived from it. Kept apart from the
- * dispatch so the mode runners can name their own parameters without importing the
- * extension entry point back.
+ * The schemas of the subagent and subagent_message tools and the result types derived
+ * from them (docs/specs/subagent-messaging.md §13).
  */
 
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import { type Static, Type } from 'typebox'
 
 import { stringEnum } from '../internal/string-enum.ts'
-import type { SingleResult, SubagentDetails } from './types.ts'
+
+/** Most runs one call may start. More than the slot limit is fine: the rest queue. */
+export const MAX_TASKS_PER_CALL = 8
 
 export const TaskItem = Type.Object({
   agent: Type.String({ description: 'Name of the agent to invoke' }),
   task: Type.String({ description: 'Task to delegate to the agent' }),
-  cwd: Type.Optional(Type.String({ description: 'Working directory for the agent process' })),
-})
-
-export const ChainItem = Type.Object({
-  agent: Type.String({ description: 'Name of the agent to invoke' }),
-  task: Type.String({ description: 'Task with optional {previous} placeholder for prior output' }),
+  name: Type.Optional(Type.String({ description: 'A short name to address this subagent by later (unique in this session)' })),
   cwd: Type.Optional(Type.String({ description: 'Working directory for the agent process' })),
 })
 
@@ -27,29 +22,37 @@ const AgentScopeSchema = stringEnum(['user', 'project', 'both'] as const, {
 })
 
 export const SubagentParams = Type.Object({
-  agent: Type.Optional(Type.String({ description: 'Name of the agent to invoke (for single mode)' })),
-  task: Type.Optional(Type.String({ description: 'Task to delegate (for single mode)' })),
-  tasks: Type.Optional(Type.Array(TaskItem, { description: 'Array of {agent, task} for parallel execution' })),
-  chain: Type.Optional(Type.Array(ChainItem, { description: 'Array of {agent, task} for sequential execution' })),
+  agent: Type.Optional(Type.String({ description: 'Name of the agent to start' })),
+  task: Type.Optional(Type.String({ description: 'Task for the agent to start on' })),
+  name: Type.Optional(Type.String({ description: 'A short name to address this subagent by later (unique in this session)' })),
+  cwd: Type.Optional(Type.String({ description: 'Working directory for the agent process' })),
+  tasks: Type.Optional(Type.Array(TaskItem, { description: `Start several independent subagents at once (at most ${MAX_TASKS_PER_CALL}); each reports on its own` })),
+  status: Type.Optional(
+    Type.Union([Type.Boolean(), Type.String()], {
+      description: 'true lists this session’s subagents; a subagent id or name shows its detail. Do not poll: a notification arrives when a subagent finishes a turn.',
+    }),
+  ),
+  cancel: Type.Optional(Type.String({ description: 'Stop a subagent by id or name, or "all". A stopped subagent keeps its history and resumes if you message it.' })),
   agentScope: Type.Optional(AgentScopeSchema),
   confirmProjectAgents: Type.Optional(Type.Boolean({ description: 'Prompt before running project-local agents. Default: true.', default: true })),
-  cwd: Type.Optional(Type.String({ description: 'Working directory for the agent process (single mode)' })),
-  background: Type.Optional(Type.Boolean({ description: 'Run the single-mode task in the background: returns a run id immediately and a notification arrives when it completes.' })),
-  status: Type.Optional(Type.Boolean({ description: 'Set true (alone, no other params) to list background runs instead of running anything.' })),
-  cancel: Type.Optional(Type.String({ description: 'Background run id to cancel (from the id returned when it started, or from status).' })),
-  resume: Type.Optional(Type.String({ description: 'Finished background run id to continue with a follow-up task; the child keeps everything it already saw. Pass task with it.' })),
+  resume: Type.Optional(Type.String({ description: 'Deprecated: use subagent_message. With task, sends it to this subagent id.' })),
+  chain: Type.Optional(Type.Array(Type.Unknown(), { description: 'Removed: start one subagent, wait for its notification, then start the next.' })),
+  background: Type.Optional(Type.Boolean({ description: 'Ignored: every subagent runs in the background.' })),
+})
+
+export const SubagentMessageParams = Type.Object({
+  to: Type.String({ description: 'The subagent id (sa-…) or name' }),
+  message: Type.String({ description: 'What to tell it' }),
+  delivery: Type.Optional(
+    stringEnum(['auto', 'steer', 'follow_up', 'interrupt'] as const, {
+      description: 'auto (default): a running subagent reads it before its next model call, an idle or closed one starts working on it. steer: same as auto. follow_up: handle it after the current work. interrupt: abort the current step and continue with this message.',
+    }),
+  ),
 })
 
 /**
  * pi only sets a tool result's error flag when execute() throws; a returned isError is
- * ignored (docs/extensions.md, "Signaling errors"). Throwing here would be worse: the
- * agent loop replaces the result with createErrorToolResult(message), discarding the
- * details renderResult needs to show the failed agent's transcript. The failure is
- * carried in the content text instead, which is what reaches the model.
+ * ignored (docs/extensions.md, "Signaling errors"). The failure is carried in the
+ * content text instead, which is what reaches the model.
  */
-export type ToolResult = AgentToolResult<SubagentDetails>
-export type SubagentMode = 'single' | 'parallel' | 'chain'
-export type MakeDetails = (mode: SubagentMode) => (results: SingleResult[]) => SubagentDetails
 export type SubagentParamsStatic = Static<typeof SubagentParams>
-export type ChainStepParam = Static<typeof ChainItem>
-export type TaskItemParam = Static<typeof TaskItem>

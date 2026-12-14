@@ -79,6 +79,7 @@ import { ADD_DIR_FLAG, ADD_DIR_FLAG_OPTIONS, setAddDirReader } from './internal/
 import { claudeConfigDir } from './internal/config-dir.ts'
 import { AGENTS_FILE_NAMES } from './internal/context-files.ts'
 import { externalImportDecision, externalImportKey, rememberExternalImportDecision } from './internal/external-imports.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { type InstructionLoadEvent, memoryTypeForPath, publishInstructionLoad } from './internal/instruction-events.ts'
 import { managedSettingsPath, readManagedSettings } from './internal/managed-settings.ts'
 import { capForContext, sliceBytes } from './internal/output-guard.ts'
@@ -1252,7 +1253,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const key = externalImportKey(cwd)
     const decided = externalImportDecision(key)
     const result = expandWith(decided === true)
-    if (decided !== null || result.budget.refusedPresent.size === 0 || ctx?.hasUI !== true) return result
+    if (decided !== null || result.budget.refusedPresent.size === 0 || !ctx || !hasHumanUI(ctx)) return result
     const approved = await askExternalImports(ctx, key, result.budget.refusedPresent)
     rememberExternalImportDecision(key, approved)
     return approved ? expandWith(true) : result

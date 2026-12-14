@@ -27,6 +27,7 @@ import { atomicWriteFile } from './internal/atomic-write.ts'
 import { isFlagEnabled } from './internal/command-file.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
 import { parseClaudeFrontmatter } from './internal/frontmatter.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { installedPlugins, pluginComponentPath } from './internal/plugins.ts'
 import { isProjectApproved } from './internal/project-approval.ts'
@@ -276,7 +277,7 @@ export default function outputStylesExtension(pi: ExtensionAPI) {
         activateStyle(ctx, picked.name)
         return
       }
-      if (!ctx.hasUI) {
+      if (!hasHumanUI(ctx)) {
         ctx.ui.notify('/output-style requires interactive mode', 'error')
         return
       }

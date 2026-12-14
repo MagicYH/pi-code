@@ -21,8 +21,8 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { getAgentDir, hasTrustRequiringProjectResources, ProjectTrustStore } from '@earendil-works/pi-coding-agent'
-
 import { claudeConfigDir } from './config-dir.ts'
+import { hasHumanUI } from './human-ui.ts'
 import { ROOT_MARKERS } from './project-root.ts'
 import { localSettingsFile } from './settings-chain.ts'
 
@@ -163,7 +163,7 @@ export async function isProjectApproved(ctx: ApprovalContext, deps: ApprovalDeps
 
   const stored = deps.savedDecision(ctx.cwd)
   if (stored !== null) return stored
-  if (!ctx.hasUI) return false
+  if (!hasHumanUI(ctx)) return false
 
   const approved = await ctx.ui.confirm('Trust this project?', `${ctx.cwd}\n\n${APPROVAL_BODY}`)
   deps.remember(ctx.cwd, approved)

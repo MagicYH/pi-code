@@ -60,6 +60,7 @@ import {
   renderTranscript,
   summaryText,
 } from './internal/goal-evaluator.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { completeText, modelOutputLimit } from './internal/model-complete.ts'
 import { resolveModelOverride } from './internal/model-lookup.ts'
@@ -224,7 +225,7 @@ export default function goalExtension(pi: ExtensionAPI) {
    * stderr (where Claude's -p mode prints its goal messages). */
   function tell(ctx: ExtensionContext, text: string, level: 'info' | 'warning' | 'error'): void {
     ctx.ui.notify(text, level)
-    if (!ctx.hasUI) process.stderr.write(`${text}\n`)
+    if (!hasHumanUI(ctx)) process.stderr.write(`${text}\n`)
   }
 
   function currentSummary(ctx: SessionReader): GoalSummary | undefined {
@@ -439,7 +440,7 @@ export default function goalExtension(pi: ExtensionAPI) {
       // continuations queued at agent_end extend that run, so waiting here holds the
       // process open until the goal resolves, as Claude's -p mode does. The TUI's main
       // loop returns to the editor on its own, so it must not block on the loop.
-      if (!ctx.hasUI) await ctx.waitForIdle()
+      if (!hasHumanUI(ctx)) await ctx.waitForIdle()
     },
   })
 

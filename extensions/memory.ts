@@ -20,6 +20,7 @@ import { type ExtensionAPI, type ExtensionCommandContext, getAgentDir, SettingsM
 import { Type } from 'typebox'
 import { atomicWriteFile } from './internal/atomic-write.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { capForContext } from './internal/output-guard.ts'
 import { isProjectApprovedSilently } from './internal/project-approval.ts'
@@ -801,7 +802,7 @@ function pickerEntry({ label, file }: { label: string; file: string }): string {
  * meanwhile. The command is pi's own choice: its externalEditor setting, then VISUAL, EDITOR.
  */
 async function editMemoryFile(ctx: ExtensionCommandContext, home: string): Promise<void> {
-  if (!ctx.hasUI) {
+  if (!hasHumanUI(ctx)) {
     ctx.ui.notify('/memory edit needs the interactive UI', 'error')
     return
   }

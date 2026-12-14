@@ -39,6 +39,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { PromptListChangedNotificationSchema, ResourceListChangedNotificationSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import { Type } from 'typebox'
 import { cliSettings } from '../internal/cli-settings.ts'
+import { hasHumanUI } from '../internal/human-ui.ts'
 import { MCP_TOOLS_CHANNEL, type McpToolAlias } from '../internal/mcp-alias.ts'
 import { setMcpToolCaller } from '../internal/mcp-call.ts'
 import { capForContext } from '../internal/output-guard.ts'
@@ -77,7 +78,7 @@ const RESERVED_NAMES = new Set(['web_fetch', 'web_search', 'plan_mode_complete',
 
 /** The OAuth flow's UI seams, absent in headless runs. */
 function authUiFor(ctx: ExtensionContext): AuthUi | undefined {
-  if (!ctx.hasUI) return undefined
+  if (!hasHumanUI(ctx)) return undefined
   return {
     confirm: (title, body) => ctx.ui.confirm(title, body),
     notify: (message, level) => ctx.ui.notify(message, level),
@@ -708,8 +709,8 @@ export default function mcpExtension(pi: ExtensionAPI) {
     // Claude: in an interactive session it "asks you before connecting" the .mcp.json
     // servers of a folder whose trust is not settled, the user's own consent included;
     // only a headless run connects them without asking. Declined, none of them connect.
-    const approved = projectApproved || (ctx.hasUI && !projectConnected && consentedNamed.length > 0 && (await isProjectApproved(ctx)))
-    const interactivelyRefused = ctx.hasUI && !approved
+    const approved = projectApproved || (hasHumanUI(ctx) && !projectConnected && consentedNamed.length > 0 && (await isProjectApproved(ctx)))
+    const interactivelyRefused = hasHumanUI(ctx) && !approved
     const consented = consentedToConnect(consentedNamed, approved, interactivelyRefused)
     const projectWinners = new Set(Object.keys(consented))
     const userServers = Object.fromEntries(Object.entries(scoped).filter(([name]) => !clients.has(name) && !projectWinners.has(name)))
@@ -794,7 +795,7 @@ export default function mcpExtension(pi: ExtensionAPI) {
     // before the first turn regardless of this variable", because a -p run has no
     // later turn to react to late-arriving tools; a headless ctx (no UI) keeps the
     // prior fully-blocking wait for the same reason.
-    const settled = !ctx.hasUI
+    const settled = !hasHumanUI(ctx)
       ? await connecting.then(() => true)
       : await withTimeout(connecting, mcpConnectTimeoutMs(), 'mcp startup').then(
           () => true,
@@ -863,7 +864,7 @@ export default function mcpExtension(pi: ExtensionAPI) {
   // later turn to use a server that connects after it, so it waits for the servers handed
   // to pi as long as one connect may take, as session_start waits for pi-code's own.
   pi.on('before_agent_start', async (_event, ctx) => {
-    if (!nativeActive || ctx.hasUI || waitedForNative) return
+    if (!nativeActive || hasHumanUI(ctx) || waitedForNative) return
     waitedForNative = true
     await waitForNativeTools(Date.now() + connectTimeoutMs())
   })

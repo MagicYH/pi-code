@@ -12,6 +12,7 @@ import * as os from 'node:os'
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
 import { Input, Key, matchesKey, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
+import { hasHumanUI } from './internal/human-ui.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { readUserSetting } from './internal/settings-chain.ts'
 
@@ -363,7 +364,7 @@ export default function question(pi: ExtensionAPI) {
       if (specs.length === 0) {
         return { content: [{ type: 'text', text: 'Error: No question provided' }], details: { question: '', options: [], answer: null } as QuestionDetails }
       }
-      if (ctx.hasUI && ctx.mode === 'tui' && specs.every((spec) => spec.options.length > 0)) {
+      if (hasHumanUI(ctx) && ctx.mode === 'tui' && specs.every((spec) => spec.options.length > 0)) {
         return overlayResult(specs, await askViaOverlay(specs, ctx, askUserQuestionTimeoutMs(), pi.events, signal))
       }
 
@@ -373,7 +374,7 @@ export default function question(pi: ExtensionAPI) {
         results.push(result)
         if (result.details.answer === null) {
           // Only the user's cancel declines the call; an error (no UI, no options) keeps its own text.
-          if (ctx.hasUI && spec.options.length > 0) return cancelled(specs)
+          if (hasHumanUI(ctx) && spec.options.length > 0) return cancelled(specs)
           break
         }
       }
@@ -532,7 +533,7 @@ function offerRemoteQuestion(params: QuestionSpec, ctx: ExtensionContext, events
 }
 
 async function askOne(spec: QuestionSpec, ctx: ExtensionContext, events: ExtensionAPI['events'] | undefined, signal: AbortSignal | undefined): Promise<QuestionResult> {
-  if (!ctx.hasUI) {
+  if (!hasHumanUI(ctx)) {
     return {
       content: [{ type: 'text', text: 'Error: UI not available (running in non-interactive mode)' }],
       details: { question: spec.question, options: spec.options.map((o) => o.label), answer: null },

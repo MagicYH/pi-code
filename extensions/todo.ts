@@ -20,6 +20,7 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext, SessionEntry, Theme } from '@earendil-works/pi-coding-agent'
 import { matchesKey, Text, type TUI, truncateToWidth } from '@earendil-works/pi-tui'
 import { type Static, Type } from 'typebox'
+import { hasHumanUI } from './internal/human-ui.ts'
 
 import { stringEnum } from './internal/string-enum.ts'
 
@@ -395,7 +396,7 @@ export default function todoExtension(pi: ExtensionAPI) {
 
   pi.on('session_start', (_event, ctx) => {
     reconstructState(ctx)
-    if (ctx.hasUI) overlay.setUICtx(ctx.ui)
+    if (hasHumanUI(ctx)) overlay.setUICtx(ctx.ui)
     overlay.update()
   })
   pi.on('session_tree', (_event, ctx) => replayAndRefresh(ctx))
@@ -551,7 +552,7 @@ export default function todoExtension(pi: ExtensionAPI) {
       return modes.length ? modes.map((mode) => ({ value: mode, label: mode })) : null
     },
     handler: async (args, ctx) => /* NOSONAR typescript:S7503 - pi types a command handler as returning Promise<void> */ {
-      if (!ctx.hasUI) {
+      if (!hasHumanUI(ctx)) {
         ctx.ui.notify('/todos-widget requires interactive mode', 'error')
         return
       }
@@ -581,7 +582,7 @@ export default function todoExtension(pi: ExtensionAPI) {
   pi.registerCommand('todos', {
     description: 'Show all todos on the current branch',
     handler: async (_args, ctx) => {
-      if (!ctx.hasUI) {
+      if (!hasHumanUI(ctx)) {
         ctx.ui.notify('/todos requires interactive mode', 'error')
         return
       }

@@ -99,6 +99,7 @@ import * as path from 'node:path'
 import { createLocalBashOperations, type ExtensionAPI, type ExtensionContext, SettingsManager, type ToolResultEvent, type UserBashEventResult } from '@earendil-works/pi-coding-agent'
 import { runningBackgroundAgents } from '../internal/background-agents.ts'
 import { claudeEffortLevel } from '../internal/effort.ts'
+import { hasHumanUI } from '../internal/human-ui.ts'
 import { INSTRUCTIONS_CHANNEL, isInstructionLoadEvent } from '../internal/instruction-events.ts'
 import { readManagedSettings } from '../internal/managed-settings.ts'
 import { isMcpToolAliases, MCP_TOOLS_CHANNEL } from '../internal/mcp-alias.ts'
@@ -487,9 +488,16 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // double-run it, so only the stop phase is handled here.
     if (!isSubagentPhaseEvent(data) || data.phase !== 'stop' || !sessionCtx) return
     const ctx = sessionCtx
-    // Claude's SubagentStop carries the subagent's final text; agent_transcript_path
-    // stays absent (a --no-session child writes no transcript, see docs/hooks.md).
-    const payload = { hook_event_name: 'SubagentStop', agent_type: data.agentType, agent_id: data.agentId, ...(data.lastAssistantMessage !== undefined ? { last_assistant_message: data.lastAssistantMessage } : {}) }
+    // Claude's SubagentStop carries the subagent's final text and its transcript, which
+    // for an asynchronous run is its session file. A synchronous child (an agent hook, a
+    // fork skill) runs with --no-session and has none, so the field stays absent there.
+    const payload = {
+      hook_event_name: 'SubagentStop',
+      agent_type: data.agentType,
+      agent_id: data.agentId,
+      ...(data.lastAssistantMessage !== undefined ? { last_assistant_message: data.lastAssistantMessage } : {}),
+      ...(data.transcriptPath !== undefined ? { agent_transcript_path: data.transcriptPath } : {}),
+    }
     try {
       const results = await runNotifyHooks(matchingCommands(config.SubagentStop, data.agentType), payload, boundRunner(ctx))
       surfaceSystemMessages(results, (message) => ctx.ui.notify(message, 'warning'))
@@ -651,7 +659,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
     }
     // Claude's "ask": prompt the user and let the call through if they approve.
     // With no UI (headless) the block stands, which is the safe default.
-    if (decision.ask && ctx.hasUI && (await ctx.ui.confirm(`Allow ${event.toolName}?`, decision.reason ?? 'A hook asks you to confirm this tool call.'))) {
+    if (decision.ask && hasHumanUI(ctx) && (await ctx.ui.confirm(`Allow ${event.toolName}?`, decision.reason ?? 'A hook asks you to confirm this tool call.'))) {
       // Claude's duration_ms also excludes time in permission prompts.
       toolStartTimes.set(event.toolCallId, Date.now())
       deferToolStop(event.toolCallId, decision)
@@ -664,7 +672,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // A continue false stop also terminates, or pi starts the next model request before
     // the abort lands. A declined prompt keeps ending the run, with the user there to say
     // what next.
-    return blockedToolCall(decision.reason, decision.stop === true || decision.defer === true || (decision.ask === true && ctx.hasUI))
+    return blockedToolCall(decision.reason, decision.stop === true || decision.defer === true || (decision.ask === true && hasHumanUI(ctx)))
   })
 
   // A call these hooks allowed can still be blocked by a later extension (the first block
@@ -754,7 +762,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
     const decision = await runPreToolUse(config, 'bash', input, boundRunner(ctx), 'Bash', (message) => ctx.ui.notify(message, 'warning'), { cwd: ctx.cwd, projectRoot: projectDir || ctx.cwd, home: os.homedir() })
     // Claude's "ask": prompt before running and let the command through on approval; with
     // no UI (headless) the block stands, the same safe default as the tool_call path.
-    const approved = decision.block && decision.ask && ctx.hasUI && (await ctx.ui.confirm('Allow this command?', decision.reason ?? 'A hook asks you to confirm this command.'))
+    const approved = decision.block && decision.ask && hasHumanUI(ctx) && (await ctx.ui.confirm('Allow this command?', decision.reason ?? 'A hook asks you to confirm this command.'))
     if (decision.block && !approved) {
       const reason = decision.reason ?? 'Command blocked by hook'
       return { result: { output: `Blocked by hook: ${reason}`, exitCode: 1, cancelled: false, truncated: false } }
@@ -972,7 +980,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // an async SessionEnd hook, started by this very shutdown, can finish instead of being
     // killed a microtask after it spawned. Their delivery targets a disposed context and is
     // caught (see deliverBackgroundResult).
-    if (ctx.hasUI !== true) for (const kill of backgroundKills) kill()
+    if (!hasHumanUI(ctx)) for (const kill of backgroundKills) kill()
     backgroundKills.clear()
   })
 

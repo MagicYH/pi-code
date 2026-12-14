@@ -13,6 +13,8 @@ export interface SubagentPhaseEvent {
   /** The run's final assistant text, on stop: Claude's SubagentStop delivers it
    * as last_assistant_message so hooks need not parse a transcript. */
   lastAssistantMessage?: string
+  /** The subagent's session file, on stop: Claude's agent_transcript_path. */
+  transcriptPath?: string
 }
 
 export function isSubagentPhaseEvent(data: unknown): data is SubagentPhaseEvent {
