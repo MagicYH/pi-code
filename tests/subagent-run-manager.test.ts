@@ -414,7 +414,8 @@ describe('RunManager transitions', () => {
   it('C-1: a message during closing rebuilds once the process is gone', async () => {
     const { manager, launch, segments } = setup({ idleTtlMs: 0, shutdown: { graceMs: 300, termMs: 300 } })
     const run = launch('x', { env: { FAKE_PI_IGNORE_EOF: '1' } })
-    await waitFor(() => run.state === 'closing')
+    // A pending segment notice still counts as active, so wait for it to land.
+    await waitFor(() => run.state === 'closing' && segments().length === 1)
     expect(manager.activeCount()).toBe(0)
     expect(await manager.send(run.id, 'wait for me', 'auto')).toMatchObject({ ok: true, outcome: 'queued' })
     // A closing run holding a message is about to work: a print-mode parent must wait for it.
