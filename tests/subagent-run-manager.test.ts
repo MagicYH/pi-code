@@ -110,12 +110,14 @@ describe('pure helpers', () => {
   })
 })
 
+// A run turns idle before its segment notice is delivered (the notice waits on an
+// async context query), so tests that read segments() wait for the notice too.
 describe('RunManager transitions', () => {
   it('S-1 R-1: starts, runs one segment, reports it and goes idle', async () => {
     const { manager, launch, segments, phases } = setup()
     const run = launch('hello')
     expect(run.state).toBe('starting')
-    await waitFor(() => run.state === 'idle')
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(segments()).toHaveLength(1)
     const notice = segments()[0]
     expect(notice.result).toMatchObject({ outcome: 'completed', text: 'done: Task: hello', turns: 1 })
@@ -173,7 +175,7 @@ describe('RunManager transitions', () => {
     expect(manager.waitQueue).toEqual([second.id])
     const sent = await manager.send(second.id, 'extra context', 'auto')
     expect(sent).toMatchObject({ ok: true, outcome: 'queued' })
-    await waitFor(() => second.state === 'idle')
+    await waitFor(() => second.state === 'idle' && segments().some((notice) => notice.run === second))
     expect(first.state).toBe('parked')
     expect(first.closeReason).toBe('capacity')
     const result = segments().find((notice) => notice.run === second)?.result
@@ -259,7 +261,7 @@ describe('RunManager transitions', () => {
     await waitFor(() => run.currentTool !== undefined)
     expect(await manager.send(run.id, 'steer me', 'steer')).toMatchObject({ ok: true, outcome: 'steered' })
     expect(await manager.send(run.id, 'after that', 'follow_up')).toMatchObject({ ok: true, outcome: 'queued_follow_up' })
-    await waitFor(() => run.state === 'idle')
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(segments()).toHaveLength(1)
     expect(segments()[0].result.text).toBe(`done: ${MESSAGE_PREFIX}\nafter that`)
     expect(run.textTail).toContain('steer me')
@@ -275,7 +277,7 @@ describe('RunManager transitions', () => {
     const started = Date.now()
     expect(await manager.send(run.id, 'new direction', 'interrupt')).toMatchObject({ ok: true, outcome: 'interrupting' })
     expect(await manager.send(run.id, 'and this', 'interrupt')).toMatchObject({ ok: true, outcome: 'interrupting' })
-    await waitFor(() => run.state === 'idle')
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(Date.now() - started).toBeLessThan(4000)
     expect(segments()).toHaveLength(1)
     const text = segments()[0].result.text
@@ -288,7 +290,7 @@ describe('RunManager transitions', () => {
   it('R-4: maxTurns ends the segment as partial', async () => {
     const { manager, launch, segments } = setup()
     const run = launch('[[tools:5]]', { maxTurns: 2 })
-    await waitFor(() => run.state === 'idle')
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(segments()[0].result.outcome).toBe('partial')
     expect(segments()[0].result.turns).toBe(2)
     checkInvariants(manager)
@@ -298,7 +300,7 @@ describe('RunManager transitions', () => {
     const { launch, segments } = setup()
     const failing = launch('[[error]]')
     const asking = launch('[[needs:Which database?]]')
-    await waitFor(() => failing.state === 'idle' && asking.state === 'idle')
+    await waitFor(() => failing.state === 'idle' && asking.state === 'idle' && segments().length === 2)
     expect(segments().find((n) => n.run === failing)?.result).toMatchObject({ outcome: 'error', errorMessage: 'model exploded' })
     expect(segments().find((n) => n.run === asking)?.result.needsInput).toBe('Which database?')
   })
@@ -323,7 +325,7 @@ describe('RunManager transitions', () => {
     expect(run.error).toContain('exited unexpectedly')
     expect(manager.resumable(run)).toBe(true)
     expect(await manager.send(run.id, 'try again', 'auto')).toMatchObject({ ok: true, outcome: 'resuming' })
-    await waitFor(() => run.state === 'idle')
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(run.generation).toBe(2)
     expect(segments()[0].result.text).toContain('try again')
     checkInvariants(manager)
@@ -480,7 +482,8 @@ describe('RunManager transitions', () => {
   it('X-2: dialogs a child raises are cancelled and logged', async () => {
     const { launch, segments } = setup()
     const run = launch('[[ui]]')
-    await waitFor(() => run.state === 'idle')
+    // The run turns idle before its segment notice is delivered, so wait for both.
+    await waitFor(() => run.state === 'idle' && segments().length === 1)
     expect(run.activity.some((item) => item.kind === 'ui' && item.text.includes('dialog cancelled'))).toBe(true)
     expect(segments()[0].result.text).toContain('"cancelled":true')
   })
