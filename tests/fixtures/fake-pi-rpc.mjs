@@ -5,7 +5,8 @@
  * "agent loop"; tokens in the prompt text pick the behaviour:
  *
  *   [[sleep:MS]]    one tool call that runs MS milliseconds (abortable), then a final reply
- *   [[tools:N]]     N quick tool calls before the final reply
+ *   [[tools:N]]     N quick (50 ms) tool calls before the final reply; long enough for
+ *                   an abort sent at a turn boundary to land before the next turn
  *   [[crash]]       write to stderr and exit 1 in the middle of the turn
  *   [[error]]       the final assistant message has stopReason "error"
  *   [[needs:TEXT]]  the final reply ends with "NEEDS_INPUT: TEXT"
@@ -133,7 +134,7 @@ async function agentLoop(firstText) {
     }
     let uiAnswer
     if (text.includes('[[ui]]')) uiAnswer = await askUi()
-    const calls = sleepMatch ? [Number(sleepMatch[1])] : toolsMatch ? Array.from({ length: Number(toolsMatch[1]) }, () => 1) : []
+    const calls = sleepMatch ? [Number(sleepMatch[1])] : toolsMatch ? Array.from({ length: Number(toolsMatch[1]) }, () => 50) : []
     for (const ms of calls) {
       out({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'bash', arguments: { command: `sleep ${ms}` } }], usage, stopReason: 'toolUse' } })
       persist('assistant')
