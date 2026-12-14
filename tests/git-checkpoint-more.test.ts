@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
 import gitCheckpoint from '../extensions/git-checkpoint.ts'
+import { removeTempRoot } from './temp-root.ts'
 
 type Handler = (event: any, ctx: any) => Promise<unknown>
 
@@ -50,9 +50,11 @@ interface CtxOptions {
 
 const tempDirs: string[] = []
 
-afterEach(() => {
+// git can still be writing under .git when a test ends (for example a background
+// auto-gc, seen as ENOTEMPTY on macOS), so remove with retries, not a one-shot rmSync.
+afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
+    await removeTempRoot(dir)
   }
 })
 
