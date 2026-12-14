@@ -746,8 +746,9 @@ describe('runHookCommand timeout (real shell)', () => {
     const pidFile = join(dir, 'group.pid')
     // The detached shell records its own pid (the process-group leader) so the test can
     // watch the whole group, then backgrounds a grandchild that would touch the flag after
-    // 500ms. A 200ms timeout must SIGKILL the group before the grandchild's delay elapses.
-    await runHookCommand(`echo $$ > ${pidFile}; (sleep 0.5; touch ${flag}) & sleep 30`, {}, 200)
+    // 3s. A 200ms timeout must SIGKILL the group well before then; the wide margin keeps a
+    // late timer on a loaded machine (seen on macOS) from letting the flag land.
+    await runHookCommand(`echo $$ > ${pidFile}; (sleep 3; touch ${flag}) & sleep 30`, {}, 200)
     const pgid = Number(readFileSync(pidFile, 'utf8').trim())
     expect(pgid).toBeGreaterThan(0)
 

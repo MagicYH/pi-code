@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import gitCheckpoint, { CHECKPOINT_RETENTION_DAYS, capCheckpoints, checkpointRetentionDays, MAX_CHECKPOINTS_PER_SESSION, pruneCheckpointRepos, sessionSlug } from '../extensions/git-checkpoint.ts'
 import { setCliSettingsReader } from '../extensions/internal/cli-settings.ts'
+import { removeTempRoot } from './temp-root.ts'
 
 type Handler = (event: any, ctx: any) => Promise<unknown>
 
@@ -30,9 +31,11 @@ const userEntry = {
 
 const tempDirs: string[] = []
 
-afterEach(() => {
+// git can still be writing under .git when a test ends (for example a background
+// auto-gc, seen as ENOTEMPTY on macOS), so remove with retries, not a one-shot rmSync.
+afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
+    await removeTempRoot(dir)
   }
 })
 
