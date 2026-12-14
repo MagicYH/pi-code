@@ -164,14 +164,19 @@ jobs:
         with:
           name: npm-tarball
 
+      # npm tries OIDC trusted publishing first and falls back to NODE_AUTH_TOKEN.
+      # A trusted publisher can only be configured once the package exists on npm,
+      # so the very first release of @magicyh/pi-code needs the NPM_TOKEN secret.
+      # After that, configure the trusted publisher and delete the secret.
       - name: Publish to npm
         env:
           TARBALL: ${{ needs.build.outputs.tarball-name }}
           SPEC: ${{ needs.build.outputs.package-spec }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           if npm view "$SPEC" version >/dev/null 2>&1; then
             echo "$SPEC is already published; skipping."
             exit 0
           fi
-          npm publish "$TARBALL"
+          npm publish "$TARBALL" --access public
