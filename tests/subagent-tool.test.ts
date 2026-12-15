@@ -282,6 +282,24 @@ describe('launching', () => {
     expect(note.options).toEqual({ triggerTurn: true })
   })
 
+  it('keeps a work record of tasks, messages and results that status and notices show', async () => {
+    const h = register()
+    await start(h)
+    const first = runOf(await call(h, { agent: 'scout', task: 'map the auth code', name: 'auth' }))
+    await waitFor(() => notifications(h).length === 1)
+    expect(text(await message(h, { to: 'auth', message: 'now list its tests' }))).toContain('was idle')
+    await waitFor(() => notifications(h).length === 2)
+
+    const detail = text(await call(h, { status: 'auth' }))
+    expect(detail).toMatch(/Work log:\n- \S+ ago task: map the auth code\n- \S+ ago result completed: done: Task: map the auth code\n- \S+ ago message: now list its tests\n- \S+ ago result completed: done: \[Message from the orchestrating agent\]\n/)
+    expect(text(await call(h, { status: true }))).toContain('    task: map the auth code (+1 later message)')
+
+    // A notice about another subagent lists this one with what it did, for routing.
+    await call(h, { agent: 'scout', task: 'unrelated' })
+    await waitFor(() => notifications(h).length === 3)
+    expect(notifications(h)[2].message.content).toMatch(new RegExp(`Other subagents:\\n- ${first.id} \\(auth, scout\\) idle: task: map the auth code \\(\\+1 later message\\); latest: completed — done:`))
+  })
+
   it('publishes the start and stop of each turn for SubagentStart/SubagentStop hooks', async () => {
     const h = register()
     await start(h)
@@ -593,7 +611,7 @@ describe('widget', () => {
 
     const run = runOf(await call(h, { agent: 'scout', task: '[[needs:which db?]]' }, ctx))
     await waitFor(() => ctx.ui.setWidget.mock.calls.some(([, lines]) => Array.isArray(lines) && String(lines[0]).includes('1 needs input')))
-    expect(ctx.ui.setWidget).toHaveBeenLastCalledWith('subagents', [expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/)])
+    expect(ctx.ui.setWidget).toHaveBeenLastCalledWith('subagents', [expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/), expect.stringMatching(new RegExp(`^  \\? ${run.id} \\(scout\\) needs input — done: Task: \\[\\[needs:which db\\?\\]\\].* — asks: which db\\?$`))])
 
     await call(h, { cancel: run.id }, ctx)
     await waitFor(() => ctx.ui.setWidget.mock.lastCall?.[1] === undefined)
@@ -621,6 +639,7 @@ describe('agent roster', () => {
     expect(result.systemPrompt).toContain('## Subagents')
     expect(result.systemPrompt).toContain('subagent_message')
     expect(result.systemPrompt).toMatch(/- scout \(user\): a scout/)
+    expect(result.systemPrompt).toContain('Work unrelated to every existing subagent gets a new subagent')
   })
 
   it('keeps a section a later extension adds', async () => {

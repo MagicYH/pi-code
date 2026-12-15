@@ -39,7 +39,7 @@ import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
 import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
 import { Notifier } from './notifier.ts'
 import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
-import { agentsListText, cannotResumeText, formatCost, launchedText, sendResultText, stateSummary, statusDetailText, statusListText, unknownRunText } from './registry-text.ts'
+import { agentsListText, cannotResumeText, launchedText, othersText, ROUTING_GUIDE, sendResultText, statusDetailText, statusListText, unknownRunText, widgetLines } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
 import { runSingleAgent } from './run.ts'
 import { runManager, type SendResult } from './run-manager.ts'
@@ -57,6 +57,8 @@ export { getPiInvocation } from './run.ts'
 const PRINT_WAIT_MS = 10 * 60 * 1000
 
 const WIDGET_THROTTLE_MS = 500
+/** Subagents the TUI widget lists under its header, active first. */
+const WIDGET_MAX_RUNS = 5
 
 /** The notifier outlives an extension instance (/reload, a session switch), like the runs. */
 const notifierSlot = sharedSlot<Notifier>('subagent-notifier')
@@ -244,7 +246,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
         current.sendMessage(message, { triggerTurn: startsTurn, ...(followUp ? { deliverAs: 'followUp' as const } : {}) })
       })
     },
-    others: (owner, reported) => stateSummary(manager.list(owner).filter((run) => !reported.has(run.id))),
+    others: (owner, reported) => othersText(manager.list(owner).filter((run) => !reported.has(run.id))),
     resumable: (run) => manager.resumable(run),
   })
 
@@ -269,10 +271,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
           ctx.ui.setWidget('subagents', undefined)
           return
         }
-        const needs = runs.filter((run) => visibleState(run.state) === 'idle' && run.last?.needsInput).length
-        const cost = runs.reduce((sum, run) => sum + run.usage.cost, 0)
-        const parts = [stateSummary(active).replaceAll(', ', ' · '), ...(needs > 0 ? [`${needs} needs input`] : []), formatCost(cost)]
-        ctx.ui.setWidget('subagents', [`subagents: ${parts.join(' · ')}`])
+        ctx.ui.setWidget('subagents', widgetLines(runs, WIDGET_MAX_RUNS))
       } catch {
         // the session was replaced between the change and this refresh
       }
@@ -330,7 +329,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     if (agents.length === 0) return
     const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
     const roster = agents.map((agent) => `- ${agent.name} (${agent.source}): ${line(agent.description)}`).join('\n')
-    const text = `Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message. Available agents:\n${roster}`
+    const text = `Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message.\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`
     if (addPromptSection(event, 'subagents', text)) return
     return { systemPrompt: `${event.systemPrompt}\n\n## Subagents\n\n${text}` }
   })
@@ -413,7 +412,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     description: [
       'Start specialized subagents with isolated context. Every subagent runs in the background: this returns at once with its id, and a notification arrives each time it finishes a turn (do not poll status or guess results; end your turn if you need the result).',
       'Start one with {agent, task} (optionally name), several independent ones with tasks: [...].',
-      'Talk to a running or finished subagent with subagent_message; it keeps its full history.',
+      "Start a new subagent for work unrelated to what existing subagents did; send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history).",
       'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
       'To run steps in sequence, start the next subagent after the previous one reports.',
       'Agents come from ~/.claude/agents and ~/.pi/agent/agents, plus project .claude/agents and .pi/agents once the project is trusted.',
@@ -447,7 +446,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     name: 'subagent_message',
     label: 'Subagent message',
     description: [
-      'Send a message to a subagent you started (by id or name), to answer its question or change what it is doing.',
+      'Send a message to a subagent you started (by id or name): an answer to its question, a correction, or follow-up work that builds on what it already did. Unrelated work belongs to a new subagent.',
       'A running subagent reads it before its next model call; an idle one starts working on it; one whose process was closed is restored with its full history.',
       'delivery: "follow_up" waits until its current work is done; "interrupt" aborts its current step first.',
       'The reply arrives as a notification when it finishes the turn; do not poll.',
