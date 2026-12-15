@@ -3,9 +3,21 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { jsonlSplitter, RpcChild, RpcCommandError, type RpcEvent } from '../extensions/subagent/rpc-child.ts'
+import { type ExitInfo, jsonlSplitter, RpcChild, RpcCommandError, type RpcEvent } from '../extensions/subagent/rpc-child.ts'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-pi-rpc.mjs', import.meta.url))
+
+// Windows has no signals: the kill goes through `taskkill /T /F`, so the child
+// exits with code 1 and no signal whichever step of the escalation sent it.
+function expectKilledBy(info: ExitInfo, signal: NodeJS.Signals) {
+  expect(info.requested).toBe(true)
+  if (process.platform === 'win32') {
+    expect(info.signal).toBeNull()
+    expect(info.code).not.toBe(0)
+  } else {
+    expect(info.signal).toBe(signal)
+  }
+}
 
 function startFake(env: Record<string, string> = {}, extraArgs: string[] = []) {
   const events: RpcEvent[] = []
@@ -136,13 +148,13 @@ describe('RpcChild', () => {
   it('escalates to SIGTERM when EOF is ignored, and SIGKILL when SIGTERM is too', async () => {
     const term = startFake({ FAKE_PI_IGNORE_EOF: '1' })
     const termInfo = await term.child.shutdown({ graceMs: 100, termMs: 2000 })
-    expect(termInfo.signal).toBe('SIGTERM')
+    expectKilledBy(termInfo, 'SIGTERM')
 
     const kill = startFake({ FAKE_PI_IGNORE_EOF: '1', FAKE_PI_IGNORE_TERM: '1' })
     // Give the fake time to install its SIGTERM handler.
     await kill.child.call({ type: 'get_state' }, 5000)
     const killInfo = await kill.child.shutdown({ graceMs: 100, termMs: 100 })
-    expect(killInfo.signal).toBe('SIGKILL')
+    expectKilledBy(killInfo, 'SIGKILL')
   })
 
   it('returns an error instead of a child when spawn fails synchronously', () => {

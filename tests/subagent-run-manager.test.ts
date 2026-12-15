@@ -16,8 +16,15 @@ const FAKE = fileURLToPath(new URL('./fixtures/fake-pi-rpc.mjs', import.meta.url
 
 const managers: RunManager[] = []
 
-afterEach(() => {
+// Wait for the killed children to exit before the next test, and before the
+// per-file temp root is removed: on Windows a child that is still exiting holds
+// its working directory, and the removal times out.
+afterEach(async () => {
+  const exits = managers.flatMap((manager) => [...manager.runs.values()].flatMap((run) => (run.child ? [run.child.exited] : [])))
   for (const manager of managers.splice(0)) manager.killAll()
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([Promise.all(exits), new Promise((resolve) => (timer = setTimeout(resolve, 5000)))])
+  clearTimeout(timer)
 })
 
 function setup(config: Partial<ManagerConfig> = {}, deps: Partial<ManagerDeps> = {}) {
