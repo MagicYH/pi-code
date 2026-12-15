@@ -1,51 +1,16 @@
 /**
  * End to end: real pi as the orchestrating process (`pi --mode json -p`) and as every
  * subagent child (`pi --mode rpc`), both loading pi-code from this checkout. Only the
- * model is fake: tests/fixtures/e2e-faux-model.ts scripts both sides, so no network.
+ * model is fake: tests/e2e/fixtures/faux-model.ts scripts both sides, so no network.
  * Each test gets its own HOME and pi agent dir, so the developer's config never loads.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { E2E_SUPPORTED, leftovers, PI_CLI, piEnv, SETTINGS, settle, type Workspace, workspace } from './helpers.ts'
 
-const REPO = fileURLToPath(new URL('..', import.meta.url))
-const PI_CLI = path.join(REPO, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js')
-const MODEL = fileURLToPath(new URL('./fixtures/e2e-faux-model.ts', import.meta.url))
 const RUN_TIMEOUT_MS = 60_000
-/** Credentials that would make a real model provider available to pi. */
-const PROVIDER_ENV = /^(AWS_|ANTHROPIC_|OPENAI_|AZURE_|GEMINI_|GOOGLE_|VERTEX|MISTRAL_|GROQ_|XAI_|OPENROUTER_|DEEPSEEK_|CEREBRAS_|HF_|COPILOT_|GITHUB_TOKEN$|GH_TOKEN$|CLAUDE_CODE_USE_)/
-
-interface Workspace {
-  root: string
-  project: string
-  agentDir: string
-}
-
-/** The workspace's pi settings: pi-code from this checkout, plus the scripted model. */
-const SETTINGS = (_ws: Workspace) => ({
-  extensions: [path.join(REPO, 'extensions', 'claude-rules.ts'), path.join(REPO, 'extensions'), MODEL],
-  defaultProvider: 'faux',
-  defaultModel: 'faux-1',
-})
-
-function workspace(): Workspace {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subagent-e2e-'))
-  const project = path.join(root, 'project')
-  const agentDir = path.join(root, 'agent')
-  fs.mkdirSync(project)
-  fs.mkdirSync(agentDir)
-  fs.mkdirSync(path.join(root, 'home'))
-  fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify(SETTINGS({ root, project, agentDir })))
-  // A stored key keeps the extension-registered faux provider available. Without one, pi
-  // marks it configured only provisionally, and when several pi processes start at once an
-  // availability pass begun before the extension loaded can land later and drop it
-  // ("No API key found for the selected model"), in about 1 of 15 concurrent starts.
-  fs.writeFileSync(path.join(agentDir, 'auth.json'), JSON.stringify({ faux: { type: 'api_key', key: 'faux' } }))
-  return { root, project, agentDir }
-}
 
 interface PiMessage {
   role: string
@@ -76,12 +41,7 @@ const textOf = (message: PiMessage): string => {
 
 function runPi(ws: Workspace, prompt: string, env: Record<string, string> = {}): Promise<PiRun> {
   const started = Date.now()
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, HOME: path.join(ws.root, 'home'), PI_CODING_AGENT_DIR: ws.agentDir, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', ...env }
-  delete childEnv.PI_CODE_SUBAGENT
-  // No real provider may be reachable: on a first start in a fresh agent dir pi has been
-  // seen to pick a provider with credentials in the environment over defaultProvider.
-  for (const name of Object.keys(childEnv)) if (PROVIDER_ENV.test(name)) delete childEnv[name]
-  const child = spawn(process.execPath, [PI_CLI, '--mode', 'json', '--model', 'faux/faux-1', '-p', prompt], { cwd: ws.project, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [PI_CLI, '--mode', 'json', '--model', 'faux/faux-1', '-p', prompt], { cwd: ws.project, env: piEnv(ws, env), stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (chunk) => {
@@ -132,32 +92,9 @@ function sessionFiles(ws: Workspace): { top: string[]; subagent: string[] } {
   return { top, subagent }
 }
 
-/** Processes left behind: their command line mentions this workspace, or they run inside it. */
-function leftovers(ws: Workspace): string[] {
-  const lines = execFileSync('ps', ['-A', '-o', 'pid=,args='], { encoding: 'utf8' }).split('\n')
-  return lines.filter((line) => {
-    if (line.includes(ws.root)) return true
-    const pid = line.trim().split(' ')[0]
-    try {
-      return fs.readlinkSync(`/proc/${pid}/cwd`).startsWith(ws.root)
-    } catch {
-      return false // no /proc (macOS), or the process has exited
-    }
-  })
-}
-
-async function settle(check: () => boolean, ms = 10_000): Promise<boolean> {
-  const started = Date.now()
-  while (!check()) {
-    if (Date.now() - started > ms) return false
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  return true
-}
-
 const diagnose = (run: PiRun): string => `exit ${run.code} after ${run.ms}ms\nfinal: ${run.final}\ntool results: ${JSON.stringify(run.toolResults, null, 1)}\nstderr: ${run.stderr.slice(-2000)}\nstdout tail: ${run.stdout.slice(-3000)}`
 
-describe.skipIf(process.platform === 'win32' || !fs.existsSync(PI_CLI))('subagents end to end with real pi', () => {
+describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
   it('delegates, answers the subagent question, and reports its result', { timeout: 90_000 }, async () => {
     const ws = workspace()
     const run = await runPi(ws, 'ASK')
@@ -210,6 +147,30 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync(PI_CLI))('subagen
     expect(started[0]).toMatch(/\(a, general-purpose\)/)
     expect(started[1]).toMatch(/\(b, general-purpose\)/)
     expect(sessionFiles(ws).subagent).toHaveLength(2)
+  })
+
+  it('records what each subagent did and shows it when routing the next piece of work', { timeout: 90_000 }, async () => {
+    const ws = workspace()
+    const run = await runPi(ws, 'ROUTE')
+
+    expect(run.code, diagnose(run)).toBe(0)
+    // The orchestrator's system prompt carried the routing rules.
+    expect(run.final, diagnose(run)).toBe('ROUTED guide=yes')
+    const launches = run.toolResults.filter((result) => result.tool === 'subagent' && result.text.startsWith('Started'))
+    expect(launches.map((result) => /\((\w+), general-purpose\)/.exec(result.text)?.[1])).toEqual(['a', 'b'])
+    const a = /Started subagent (sa-[0-9a-f]{8})/.exec(launches[0].text)?.[1]
+
+    // b's notice lists a with its task and the SUMMARY line the child wrote, which says
+    // the child's own system prompt asked for one.
+    const notices = run.messages.map(textOf).filter((text) => text.includes('<subagent-notification>'))
+    expect(notices).toHaveLength(2)
+    expect(notices[0]).toContain('Other subagents: none.')
+    expect(notices[1]).toContain(`Other subagents:\n- ${a} (a, general-purpose) idle: task: QUICK one; latest: completed — did one [asked=yes]`)
+
+    // The status listing shows both, each with its task and latest result.
+    const status = run.toolResults.find((result) => result.text.startsWith('ID'))?.text ?? ''
+    expect(status).toContain('    task: QUICK one\n    latest: completed — did one [asked=yes]')
+    expect(status).toContain('    task: QUICK two\n    latest: completed — did two [asked=yes]')
   })
 
   it('cancels a working subagent and ends its tool processes', { timeout: 90_000 }, async () => {

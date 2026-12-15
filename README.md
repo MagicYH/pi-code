@@ -69,6 +69,7 @@ Vendored bases (`question`, `notify`, `status-line`) come from pi's MIT example 
 ```bash
 npm install
 npm run check           # biome + strict tsc + knip + vitest with coverage floors, the whole gate
+npm run test:e2e        # real pi end to end with a scripted model, see tests/e2e/index.md
 scripts/e2e-smoke.sh    # headless deterministic smoke: wire payload against a dead-port model, no real model (also runs in CI)
 scripts/e2e.sh          # quick smoke of the real pi TUI via tmux (needs a working model)
 scripts/e2e-full.sh     # every README feature end to end, model turns included (5-15 min)
