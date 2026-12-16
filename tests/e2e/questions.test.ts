@@ -71,6 +71,8 @@ describe.skipIf(!E2E_SUPPORTED)('subagent questions end to end with real pi', ()
       expect(notice, diagnose()).toContain('2 subagents are waiting for your answer:\n- sa-')
       for (const name of ['a', 'b']) expect(notice, diagnose()).toMatch(new RegExp(`\\n- sa-[0-9a-f]{8} \\(${name}, general-purpose\\) asks: "which color\\?"\\n`))
       expect(notice).not.toContain('(c, general-purpose) asks:')
+      // Relayed to the user, a question must say which subagent asks it.
+      expect(notice).toContain('ask the user in your reply: say which subagent is asking (its name, else its id) and what it is working on, quote its question')
       expect(messages.at(-1) && textOf(messages.at(-1) as Message), diagnose()).toBe('REPORT <<final: painted blue | final: painted green | final: painted red>>')
     } finally {
       pi.stdin.end()

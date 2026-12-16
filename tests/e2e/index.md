@@ -42,7 +42,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 
 | Case | Script | Checks |
 |---|---|---|
-| holds questions while the orchestrator is busy, then sends the unanswered ones as one notice | `QUEUE` | a, b and c each ask a question while the parent sleeps in a bash call; the parent answers c unasked, then ends its turn with `BUSY DONE`. No question notice reaches the busy turn. Exactly one arrives after it, listing a and b (merged) and not c (answered). The parent answers both and reports all three results. No leftover processes. |
+| holds questions while the orchestrator is busy, then sends the unanswered ones as one notice | `QUEUE` | a, b and c each ask a question while the parent sleeps in a bash call; the parent answers c unasked, then ends its turn with `BUSY DONE`. No question notice reaches the busy turn. Exactly one arrives after it, listing a and b (merged) and not c (answered). The notice tells the parent to name the asking subagent when it relays a question to the user. The parent answers both and reports all three results. No leftover processes. |
 
 ### `tui-widget.test.ts` (real TUI via tmux)
 
