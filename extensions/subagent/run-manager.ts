@@ -17,7 +17,7 @@ import { errorMessage } from '../internal/values.ts'
 import { taskWithStartContext } from './child.ts'
 import { hasDescendants } from './descendants.ts'
 import { RpcChild, type RpcChildOptions, type RpcEvent } from './rpc-child.ts'
-import { foldEvent, needsInputOf, pushActivity } from './run-events.ts'
+import { foldEvent, needsInputOf, oneLine, pushActivity, pushWork, summaryOf } from './run-events.ts'
 import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunState, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
 import type { AgentWorktree } from './worktree.ts'
 
@@ -121,6 +121,12 @@ export function segmentOutcome(segment: NonNullable<Run['segment']>, aborted: bo
   if (aborted) return 'aborted'
   if (segment.lastStopReason === 'error' || segment.lastStopReason === 'length') return 'error'
   return 'completed'
+}
+
+/** A result's line in the work record: its summary, and the question if it asked one. */
+function workResultText(summary: string | undefined, needsInput: string | undefined): string {
+  if (!needsInput) return summary ?? '(no text output)'
+  return summary ? `${summary} — asks: ${needsInput}` : `asks: ${needsInput}`
 }
 
 export class RunManager {
@@ -242,6 +248,7 @@ export class RunManager {
       usage: emptyUsage(),
       textTail: '',
       activity: [],
+      log: [{ at: now, kind: 'task', text: oneLine(spec.task) }],
       queue: { steering: [], followUp: [] },
       messagesReceived: 0,
       remindedAt: 0,
@@ -493,10 +500,14 @@ export class RunManager {
     if (segment) {
       const outcome = segmentOutcome(segment, aborted)
       const text = segment.lastText
+      const needsInput = needsInputOf(text)
+      const summarized = summaryOf(text)
+      const summary = summarized ?? '(no text output)'
       run.last = {
         outcome,
         text,
-        needsInput: needsInputOf(text),
+        summary,
+        needsInput,
         errorMessage: outcome === 'error' ? segment.lastErrorMessage : undefined,
         endedAt: now,
         usage: segment.usage,
@@ -504,6 +515,7 @@ export class RunManager {
         toolCalls: segment.toolCalls,
         durationMs: now - segment.startedAt,
       }
+      pushWork(run, { at: now, kind: 'result', outcome: needsInput ? 'needs-input' : outcome, text: workResultText(summarized, needsInput) })
       this.deps.phase({ phase: 'stop', agentType: run.agent, agentId: run.id, ownerSessionId: run.ownerSessionId, lastAssistantMessage: text || undefined, transcriptPath: run.session.file })
       if (notify) this.notifySegment(run, run.last, segment.unsolicited)
     }
@@ -672,6 +684,7 @@ export class RunManager {
     const message: PendingMessage = { text, delivery, receivedAt: this.deps.now() }
     if (run.state === 'crashed' && !this.resumable(run)) return { ok: false, run, error: run.error ?? 'it failed' } // P-3
     run.messagesReceived++
+    pushWork(run, { at: message.receivedAt, kind: 'message', text, delivery })
     switch (run.state) {
       case 'queued':
       case 'starting':

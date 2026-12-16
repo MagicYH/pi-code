@@ -5,12 +5,14 @@
  */
 
 import type { RpcEvent } from './rpc-child.ts'
-import type { ActivityItem, Run } from './run-types.ts'
+import type { ActivityItem, Run, WorkEntry } from './run-types.ts'
 import type { UsageStats } from './types.ts'
 
 const TEXT_TAIL_CHARS = 64 * 1024
 const ACTIVITY_MAX = 200
 const PREVIEW_CHARS = 120
+const WORK_LOG_MAX = 40
+const WORK_TEXT_CHARS = 160
 
 interface WireUsage {
   input?: number
@@ -162,4 +164,31 @@ export function needsInputOf(text: string): string | undefined {
     if (match) return match[1].trim() || '(no question given)'
   }
   return undefined
+}
+
+/** Whitespace collapsed to one line, capped at `max` characters. */
+export function oneLine(text: string, max = WORK_TEXT_CHARS): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+const SUMMARY_LINE = /^\s*[*_]*SUMMARY:[*_]*\s*(.*?)\s*$/
+const MARKER_LINE = /^[*_]*(SUMMARY|NEEDS_INPUT):/
+
+/** The reply's last `SUMMARY:` line, else its first line of prose; undefined for a reply
+ * with no text. Markdown emphasis around the marker is tolerated. */
+export function summaryOf(text: string): string | undefined {
+  const lines = text.split('\n')
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const match = SUMMARY_LINE.exec(lines[index])
+    if (match?.[1]) return oneLine(match[1])
+  }
+  const first = lines.map((line) => line.replace(/^[\s#>*-]+/, '').trim()).find((line) => line !== '' && !MARKER_LINE.test(line))
+  return first ? oneLine(first) : undefined
+}
+
+/** Append to the run's work record, keeping it bounded but never dropping the first task. */
+export function pushWork(run: Run, entry: WorkEntry): void {
+  run.log.push({ ...entry, text: oneLine(entry.text) })
+  if (run.log.length > WORK_LOG_MAX) run.log.splice(1, run.log.length - WORK_LOG_MAX)
 }

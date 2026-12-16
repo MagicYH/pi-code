@@ -1,0 +1,65 @@
+# End-to-end tests
+
+The tests here run real pi processes, not stand-ins: the pi devDependency, loading pi-code from this checkout. Only the model is fake. [`fixtures/faux-model.ts`](fixtures/faux-model.ts) is a pi extension that registers a scripted `faux` provider and plays every side: the orchestrating agent, and each subagent child (told apart by `PI_CODE_SUBAGENT`). A keyword in the user's prompt picks the orchestrator's script. Nothing touches the network, and no API key is needed.
+
+A unit test against [`../fixtures/fake-pi-rpc.mjs`](../fixtures/fake-pi-rpc.mjs) is not an end-to-end test. Pushes must pass these tests; see [`CLAUDE.md`](../../CLAUDE.md).
+
+## Running
+
+```bash
+npm run test:e2e                          # this directory only
+npx vitest run tests/e2e/subagent.test.ts # one file
+npm run check                             # everything, these included
+```
+
+Requirements: `npm ci` has run, the platform is not Windows, and the TUI tests also need `tmux`. A test whose requirement is missing is skipped, not failed, so check the vitest summary for skips.
+
+Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi never reads the developer's config. Provider credentials are stripped from the environment, and every test checks that no process is left running in the workspace.
+
+## Files
+
+| File | What it is |
+|---|---|
+| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE` |
+| [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
+| [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen |
+
+## Cases
+
+### `subagent.test.ts` (headless)
+
+| Case | Script | Checks |
+|---|---|---|
+| delegates, answers the subagent question, and reports its result | `ASK` | Child asks with `NEEDS_INPUT`; parent answers with `subagent_message`. Child has no `subagent` or `question` tool and its prompt carries the note. Session file is under `subagents/<parent id>/`. No leftover processes; the global `settings.json` is unchanged. |
+| rebuilds a subagent closed after its turn from its session file | `ASK` with `PI_CODE_SUBAGENT_IDLE_TTL_MS=0` | The answer reaches a closed child, which is rebuilt from the same session file. |
+| runs several subagents from one call and waits for all of them | `PARALLEL` | Two runs from one `tasks` call; `pi -p` waits for both results. |
+| records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
+| cancels a working subagent and ends its tool processes | `CANCEL` | `cancel` stops a run inside a 47 s bash command. The parent exits promptly. The command's processes are gone. |
+
+### `tui-widget.test.ts` (real TUI via tmux)
+
+| Case | Script | Checks |
+|---|---|---|
+| lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given, an idle one its `SUMMARY`. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
+
+## Shell end-to-end scripts
+
+These stay in [`scripts/`](../../scripts) because CI and the README call them by that path.
+
+| Script | Model | Use |
+|---|---|---|
+| [`scripts/e2e-smoke.sh`](../../scripts/e2e-smoke.sh) | none: a dead-port provider | Headless wire-payload smoke, run in CI. Run it before every push. |
+| [`scripts/e2e.sh`](../../scripts/e2e.sh) | a real model in `~/.pi/agent` | Quick tour of the TUI through tmux |
+| [`scripts/e2e-full.sh`](../../scripts/e2e-full.sh) | a real model | Every README feature, model turns included (5–15 min) |
+
+## Adding a case
+
+1. If no script fits, add one to `fixtures/faux-model.ts`: a keyword in `FIRST_CALL`, or a step function like `route`. List it in the header comment.
+2. Use `workspace()`, `piEnv()` and `leftovers()` from `helpers.ts`. End every test with the leftover-process check.
+3. Add a row to the tables above.
+4. Run the file several times. These tests start real processes, so timing problems show up as flakes.
+
+## Known pi behavior these tests work around
+
+When several pi processes start at once against one agent dir, a provider registered by an extension can be reported as unavailable ("No API key found for the selected model") in about 1 of 15 starts. `workspace()` stores a key for `faux` in `auth.json`, which avoids it. Details are in appendix A of [`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md).

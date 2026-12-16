@@ -187,7 +187,8 @@ export const CHILD_EXCLUDED_TOOLS = ['subagent', 'subagent_message', 'question']
 /** Appended to every subagent's system prompt: there is no human on the other end. */
 export const SUBAGENT_SYSTEM_NOTE = [
   'You are running as a subagent. There is no human to ask.',
-  'If you are blocked and need a decision from the agent that delegated this task, end your final reply with a line `NEEDS_INPUT: <question>` (optionally listing options) and stop.',
+  'End every final reply with a line `SUMMARY: <one sentence: what you did and the outcome>`; the agent that delegated to you tracks your work by it.',
+  'If you are blocked and need a decision from that agent, add a line `NEEDS_INPUT: <question>` (optionally listing options) after it and stop.',
   'Otherwise state your assumptions and finish the task.',
 ].join(' ')
 

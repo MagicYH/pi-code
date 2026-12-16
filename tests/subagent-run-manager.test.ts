@@ -11,22 +11,44 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { RpcChild } from '../extensions/subagent/rpc-child.ts'
 import { composePending, configFromEnv, DEFAULT_CONFIG, type ManagerConfig, type ManagerDeps, MESSAGE_PREFIX, type Notice, type PhaseEvent, RunManager, runManager, segmentOutcome } from '../extensions/subagent/run-manager.ts'
 import type { Run } from '../extensions/subagent/run-types.ts'
+import { removeTempRoot } from './temp-root.ts'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-pi-rpc.mjs', import.meta.url))
 
 const managers: RunManager[] = []
+const spawned: RpcChild[] = []
+const dirs: string[] = []
 
-afterEach(() => {
+// Wait for every child the tests spawned to exit, then remove each test's
+// directory. On Windows a child that is still exiting holds its working
+// directory, so removing the directory any earlier fails (EPERM/EBUSY). The
+// children are tracked at spawn, not through the runs, because a run drops its
+// child once it moves on (a restart, a new generation) while that child may
+// still be exiting.
+afterEach(async () => {
   for (const manager of managers.splice(0)) manager.killAll()
-})
+  const children = spawned.splice(0)
+  for (const child of children) if (!child.hasExited) child.killGroup('SIGKILL')
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([Promise.all(children.map((child) => child.exited)), new Promise((resolve) => (timer = setTimeout(resolve, 5000)))])
+  clearTimeout(timer)
+  const alive = children.filter((child) => !child.hasExited).map((child) => child.pid)
+  if (alive.length > 0) throw new Error(`fake pi children still running 5 s after the kill: ${alive.join(', ')}`)
+  await Promise.all(dirs.splice(0).map((dir) => removeTempRoot(dir)))
+}, 20_000)
 
 function setup(config: Partial<ManagerConfig> = {}, deps: Partial<ManagerDeps> = {}) {
   const notices: Notice[] = []
   const phases: PhaseEvent[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-manager-'))
+  dirs.push(dir)
   const manager = new RunManager(
     {
-      spawn: (options) => RpcChild.spawn(options),
+      spawn: (options) => {
+        const child = RpcChild.spawn(options)
+        if (!('error' in child)) spawned.push(child)
+        return child
+      },
       startHooks: async () => [],
       phase: (event) => phases.push(event),
       notify: (notice) => notices.push(notice),

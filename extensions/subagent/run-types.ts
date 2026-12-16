@@ -66,6 +66,8 @@ export interface Segment {
 export interface LastResult {
   outcome: SegmentOutcome
   text: string
+  /** One line: its `SUMMARY:` line, else the first line of its reply. */
+  summary: string
   needsInput?: string
   errorMessage?: string
   endedAt: number
@@ -73,6 +75,18 @@ export interface LastResult {
   turns: number
   toolCalls: number
   durationMs: number
+}
+
+/** One line of a subagent's work record: what it was given and what it reported. The
+ * orchestrator routes follow-up work by it (docs/subagents.md, "Routing work"). */
+export interface WorkEntry {
+  at: number
+  kind: 'task' | 'message' | 'result'
+  text: string
+  /** For a message: how it was delivered. */
+  delivery?: Delivery
+  /** For a result: how the turn ended, or 'needs-input' when it asked a question. */
+  outcome?: SegmentOutcome | 'needs-input'
 }
 
 export interface Run {
@@ -97,6 +111,8 @@ export interface Run {
   textTail: string
   currentTool?: { name: string; startedAt: number; preview: string }
   activity: ActivityItem[]
+  /** Its work record, oldest first; the first task is never dropped. */
+  log: WorkEntry[]
   queue: { steering: string[]; followUp: string[] }
   messagesReceived: number
   /** messagesReceived at the last ping-pong reminder. */
