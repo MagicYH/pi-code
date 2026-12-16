@@ -11,6 +11,9 @@
  *   ROUTE     start QUICK subagent a; on its notice start an unrelated QUICK subagent b;
  *             on b's notice list the subagents with status, then report whether its own
  *             system prompt carried the routing rules
+ *   QUEUE     (parent in rpc mode) start a, b and c, which all ask a question, then stay
+ *             busy: sleep, answer c unasked, say BUSY DONE. The questions of a and b must
+ *             come after that, merged into one notice; answer them, then report
  *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
@@ -94,6 +97,7 @@ function orchestrator(context: Context) {
   const text = textOf(last)
 
   if (first.includes('ROUTE')) return route(context)
+  if (first.includes('QUEUE')) return queue(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) {
     if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
@@ -117,6 +121,34 @@ function route(context: Context) {
   if (notices === 0) return fauxAssistantMessage([fauxToolCall('subagent', { agent: 'general-purpose', task: 'QUICK one', name: 'a' })])
   if (notices === 1) return fauxAssistantMessage([fauxToolCall('subagent', { agent: 'general-purpose', task: 'QUICK two', name: 'b' })])
   return fauxAssistantMessage([fauxToolCall('subagent', { status: true })])
+}
+
+const ASKING = 'waiting for your answer'
+
+/** QUEUE, decided from the whole history: notices steered into the busy turn land after
+ * tool results, so the last message alone does not say where the script is. */
+function queue(context: Context) {
+  const messages = context.messages
+  const results = (tool: string) => messages.filter((message) => message.role === 'toolResult' && message.toolName === tool)
+  if (results('subagent').length === 0) {
+    const ask = (name: string): ToolArgs => ({ agent: 'general-purpose', task: 'WORK please', name })
+    return fauxAssistantMessage([fauxToolCall('subagent', { tasks: [ask('a'), ask('b'), ask('c')] })])
+  }
+  if (results('bash').length === 0) return fauxAssistantMessage([fauxToolCall('bash', { command: 'sleep 6' })])
+  if (results('subagent_message').length === 0) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'c', message: 'ANSWER: red' })])
+  let asked = -1
+  messages.forEach((message, index) => {
+    if (message.role !== 'system' && textOf(message).includes(ASKING)) asked = index
+  })
+  if (asked === -1) return fauxAssistantMessage('BUSY DONE')
+  const answered = messages.slice(asked).some((message) => message.role === 'toolResult' && message.toolName === 'subagent_message')
+  if (!answered) {
+    const names = ['a', 'b', 'c'].filter((name) => textOf(messages[asked]).includes(`(${name}, general-purpose) asks:`))
+    const color: Record<string, string> = { a: 'blue', b: 'green', c: 'red' }
+    return fauxAssistantMessage(names.map((name) => fauxToolCall('subagent_message', { to: name, message: `ANSWER: ${color[name]}` })))
+  }
+  const finals = [...new Set(messages.flatMap((message) => textOf(message).match(/final: painted \w+/g) ?? []))].sort()
+  return fauxAssistantMessage(finals.length === 3 ? `REPORT <<${finals.join(' | ')}>>` : `noted ${finals.length}`)
 }
 
 export default function (pi: { registerProvider: (provider: unknown) => void }) {
