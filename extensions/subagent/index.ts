@@ -39,7 +39,7 @@ import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
 import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
 import { Notifier } from './notifier.ts'
 import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
-import { agentsListText, cannotResumeText, launchedText, othersText, ROUTING_GUIDE, sendResultText, statusDetailText, statusListText, unknownRunText, widgetLines } from './registry-text.ts'
+import { agentsListText, cannotResumeText, launchedText, othersText, ROUTING_GUIDE, sendResultText, statusDetailText, statusListText, unknownRunText, waitingText, widgetLines } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
 import { runSingleAgent } from './run.ts'
 import { runManager, type SendResult } from './run-manager.ts'
@@ -66,7 +66,7 @@ const notifierSlot = sharedSlot<Notifier>('subagent-notifier')
 function notifier(): Notifier {
   const existing = notifierSlot.get()
   if (existing) return existing
-  const created = new Notifier({ deliver: () => {}, others: () => 'none', resumable: () => true, now: () => Date.now() })
+  const created = new Notifier({ deliver: () => {}, others: () => 'none', resumable: () => true, now: () => Date.now(), hold: () => false, stillWaiting: () => true })
   notifierSlot.set(created)
   return created
 }
@@ -213,6 +213,9 @@ export default function subagentExtension(pi: ExtensionAPI) {
   let currentSessionId: string | undefined
   let sessionRoot: string | undefined
   let nonInteractive = false
+  // Between agent_start and agent_settled the orchestrator is mid-turn: a subagent's
+  // question waits in the notifier until it settles (see Notifier.release).
+  let parentBusy = false
   let widgetOff: (() => void) | undefined
 
   manager.setDeps({
@@ -248,6 +251,9 @@ export default function subagentExtension(pi: ExtensionAPI) {
     },
     others: (owner, reported) => othersText(manager.list(owner).filter((run) => !reported.has(run.id))),
     resumable: (run) => manager.resumable(run),
+    // A print or json parent gets every notice as a follow-up at agent_end already.
+    hold: (owner) => owner === currentSessionId && parentBusy && !nonInteractive,
+    stillWaiting: (notice) => notice.kind === 'segment' && visibleState(notice.run.state) === 'idle' && notice.run.last === notice.result,
   })
 
   // Claude holds idle_prompt while a background agent is still working.
@@ -292,12 +298,24 @@ export default function subagentExtension(pi: ExtensionAPI) {
     currentSessionId = ctx.sessionManager.getSessionId()
     sessionRoot = subagentSessionRoot(ctx.sessionManager.getSessionFile(), currentSessionId)
     nonInteractive = ctx.mode === 'print' || ctx.mode === 'json'
+    parentBusy = false
     results.attach(pi, sessionHasTurns(ctx))
     showWidget(ctx)
     void pruneSubagentSessions(ctx.sessionManager.getSessionDir(), retentionDays()).catch(() => {})
   })
 
-  pi.on('agent_start', () => results.markPrompted(pi))
+  pi.on('agent_start', () => {
+    results.markPrompted(pi)
+    parentBusy = true
+  })
+
+  // Fully idle: no retry, compaction or queued message follows. Held questions go out
+  // now as one message, which starts a turn of its own (pi defers it past this event).
+  // After an abort they wait for the user's next prompt instead of starting one.
+  pi.on('agent_settled', (event) => {
+    parentBusy = false
+    if (currentSessionId) notices.release(currentSessionId, { wake: !event.aborted })
+  })
 
   // A print or json parent exits once its turn ends, which would lose every background
   // result. Like `claude -p`, it waits here for its subagents (up to 10 minutes) and
@@ -326,10 +344,12 @@ export default function subagentExtension(pi: ExtensionAPI) {
     const key = `${scope}\n${ctx.cwd}`
     if (rosterCache?.key !== key) rosterCache = { key, agents: discoverAgents(ctx.cwd, scope).agents }
     const { agents } = rosterCache
-    if (agents.length === 0) return
+    const waiting = waitingText(ownRuns())
+    if (agents.length === 0 && !waiting) return
     const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
     const roster = agents.map((agent) => `- ${agent.name} (${agent.source}): ${line(agent.description)}`).join('\n')
-    const text = `Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message.\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`
+    const intro = agents.length > 0 ? [`Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message.\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`] : []
+    const text = [...intro, ...(waiting ? [waiting] : [])].join('\n\n')
     if (addPromptSection(event, 'subagents', text)) return
     return { systemPrompt: `${event.systemPrompt}\n\n## Subagents\n\n${text}` }
   })

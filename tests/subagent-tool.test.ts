@@ -17,6 +17,7 @@ import { hasHumanUI } from '../extensions/internal/human-ui.ts'
 import { CHILD_EXCLUDED_TOOLS, SUBAGENT_SYSTEM_NOTE } from '../extensions/subagent/child.ts'
 import subagentExtension, { resetSubagentRuns } from '../extensions/subagent/index.ts'
 import { type LaunchContext, prepareLaunch } from '../extensions/subagent/modes.ts'
+import { BATCH_WINDOW_MS } from '../extensions/subagent/notifier.ts'
 import { RpcChild, type RpcChildOptions } from '../extensions/subagent/rpc-child.ts'
 import { runManager } from '../extensions/subagent/run-manager.ts'
 import type { Run } from '../extensions/subagent/run-types.ts'
@@ -578,6 +579,62 @@ describe('session lifecycle', () => {
     await new Promise((resolve) => setTimeout(resolve, 900))
     expect(notifications(h)).toHaveLength(0)
     expect(notifications(next)).toHaveLength(0)
+  })
+})
+
+describe('questions while the orchestrator is busy', () => {
+  it('holds a question until the turn settles, then sends the unanswered ones together', async () => {
+    const h = register()
+    const ctx = await start(h, { mode: 'tui' })
+    await h.handlers.get('agent_start')?.({}, ctx)
+    const asker = runOf(await call(h, { agent: 'scout', task: '[[needs:which db?]]' }, ctx))
+    const answered = runOf(await call(h, { agent: 'scout', task: '[[needs:which port?]]' }, ctx))
+    await call(h, { agent: 'scout', task: 'report' }, ctx)
+    await waitFor(() => notifications(h).some((n) => n.message.content.includes('done: Task: report')))
+    await waitFor(() => asker.last?.needsInput === 'which db?' && answered.last?.needsInput === 'which port?')
+    await new Promise((resolve) => setTimeout(resolve, 2 * BATCH_WINDOW_MS))
+    expect(notifications(h).every((n) => !n.message.content.includes('waiting for your answer'))).toBe(true)
+
+    // The reminder lists both while they wait; answering one takes it off the list.
+    const before = (await h.handlers.get('before_agent_start')?.({ systemPrompt: 'BASE' }, ctx)) as { systemPrompt: string }
+    expect(before.systemPrompt).toContain('These subagents are waiting for your answer:')
+    await message(h, { to: answered.id, message: '5432' })
+
+    const sent = notifications(h).length
+    await h.handlers.get('agent_settled')?.({ aborted: false }, ctx)
+    expect(notifications(h)).toHaveLength(sent + 1)
+    const released = notifications(h)[sent]
+    expect(released.options).toEqual({ triggerTurn: true })
+    expect(released.message.content).toContain(`1 subagent is waiting for your answer:\n- ${asker.id} (scout) asks: "which db?"`)
+    expect(released.message.content).not.toContain('asks: "which port?"')
+  })
+
+  it('sends a question at once to an idle orchestrator, and after an abort waits for the next prompt', async () => {
+    const h = register()
+    const ctx = await start(h, { mode: 'tui' })
+    await call(h, { agent: 'scout', task: '[[needs:now?]]' }, ctx)
+    await waitFor(() => notifications(h).some((n) => n.message.content.includes('1 subagent is waiting for your answer')))
+
+    await h.handlers.get('agent_start')?.({}, ctx)
+    await call(h, { agent: 'scout', task: '[[needs:later?]]' }, ctx)
+    await waitFor(() => [...runManager().runs.values()].some((run) => run.last?.needsInput === 'later?'))
+    await new Promise((resolve) => setTimeout(resolve, 2 * BATCH_WINDOW_MS))
+    const sent = notifications(h).length
+    await h.handlers.get('agent_settled')?.({ aborted: true }, ctx)
+    expect(notifications(h)).toHaveLength(sent + 1)
+    expect(notifications(h)[sent].options).toEqual({ deliverAs: 'nextTurn' })
+    expect(notifications(h)[sent].message.content).toContain('asks: "later?"')
+  })
+
+  it('lists a waiting subagent in the prompt even when no agents are discovered', async () => {
+    const h = register()
+    const ctx = await start(h)
+    const run = runOf(await call(h, { agent: 'scout', task: '[[needs:which db?]]' }, ctx))
+    await waitFor(() => run.last?.needsInput === 'which db?')
+    discoverAgentsMock.mockReturnValue({ agents: [], projectAgentsDir: null })
+    const result = (await h.handlers.get('before_agent_start')?.({ systemPrompt: 'BASE' }, ctx)) as { systemPrompt: string }
+    expect(result.systemPrompt).toContain(`## Subagents\n\nThis subagent is waiting for your answer:\n- ${run.id} (scout) asks: "which db?"`)
+    expect(result.systemPrompt).not.toContain('Available agents')
   })
 })
 

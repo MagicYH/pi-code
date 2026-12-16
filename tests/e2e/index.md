@@ -21,8 +21,9 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | File | What it is |
 |---|---|
 | [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE` |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE`, `QUEUE` |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
+| [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen |
 
 ## Cases
@@ -36,6 +37,12 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | runs several subagents from one call and waits for all of them | `PARALLEL` | Two runs from one `tasks` call; `pi -p` waits for both results. |
 | records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
 | cancels a working subagent and ends its tool processes | `CANCEL` | `cancel` stops a run inside a 47 s bash command. The parent exits promptly. The command's processes are gone. |
+
+### `questions.test.ts` (RPC parent)
+
+| Case | Script | Checks |
+|---|---|---|
+| holds questions while the orchestrator is busy, then sends the unanswered ones as one notice | `QUEUE` | a, b and c each ask a question while the parent sleeps in a bash call; the parent answers c unasked, then ends its turn with `BUSY DONE`. No question notice reaches the busy turn. Exactly one arrives after it, listing a and b (merged) and not c (answered). The parent answers both and reports all three results. No leftover processes. |
 
 ### `tui-widget.test.ts` (real TUI via tmux)
 
