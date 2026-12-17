@@ -13,7 +13,9 @@ const percent = (ratio: number): string => `${Math.floor(ratio * 1000) / 10}%`.r
 
 /** A path as the user wrote it: under home, `~/...`. */
 export function displayPath(file: string, home: string): string {
-  return file === home || file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file
+  // Either separator after home: Windows accepts both, and a path can arrive with '/'.
+  const under = file === home || file.startsWith(home + path.sep) || file.startsWith(`${home}/`)
+  return under ? `~${file.slice(home.length)}` : file
 }
 
 function outcomeLines(outcomes: readonly FileOutcome[], home: string): string[] {

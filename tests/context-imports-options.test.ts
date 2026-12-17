@@ -558,7 +558,10 @@ describe('text repeated across context files', () => {
 })
 
 describe('repeated text attached to a tool result', () => {
-  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out at the length that makes a pointer cheaper than a second copy of it.\n`
+  // Long enough that a pointer naming the file stays shorter than the section however long
+  // the temp directory is (C:\Users\RUNNER~1\AppData\Local\Temp\... on Windows): a pointer
+  // that costs more than the text it replaces is not used.
+  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out at the length that makes a pointer cheaper than a second copy of it. ${'It goes on about the same thing for a while. '.repeat(6)}\n`
   const readResult = (relPath: string) => ({ toolName: 'read', input: { path: relPath }, content: [{ type: 'text', text: 'FILE BODY' }], isError: false })
 
   afterEach(() => {
@@ -619,7 +622,8 @@ describe('context report', () => {
     await startedIn(cwd, { ctx: notifying(cwd, notes) })
 
     expect(notes).toHaveLength(1)
-    const lines = notes[0].split('\n')
+    // Paths show with the platform's separator: ~\AGENTS.md on Windows.
+    const lines = notes[0].replace(/\\/g, '/').split('\n')
     expect(lines[0]).toMatch(/^3 context files, [\d,]+ → [\d,]+ chars after removing repeated text$/)
     expect(lines[1]).toMatch(/^ {2}~\/\.claude\/CLAUDE\.md +[\d,]+ {2}skipped: same content as ~\/AGENTS\.md$/)
     expect(lines[2]).toMatch(/^ {2}~\/AGENTS\.md +[\d,]+ → [\d,]+$/)
@@ -652,8 +656,9 @@ describe('context report', () => {
     await session.command('context-files', notifying(cwd, notes))
 
     expect(notes).toHaveLength(1)
+    const report = notes[0].replace(/\\/g, '/')
     // The user CLAUDE.md, skipped whole as a copy of ~/AGENTS.md, has no section list.
-    expect(notes[0]).toContain('Sections:\n  ~/AGENTS.md\n    One: same in ~/proj/AGENTS.md, delivered there\n    Two: same in ~/proj/AGENTS.md, delivered there\n    Home only: delivered here, also in ~/.claude/CLAUDE.md')
-    expect(notes[0]).toContain('  ~/proj/AGENTS.md\n    One: delivered here, also in ~/.claude/CLAUDE.md\n    Two: delivered here, also in ~/.claude/CLAUDE.md\n    Project only: only here')
+    expect(report).toContain('Sections:\n  ~/AGENTS.md\n    One: same in ~/proj/AGENTS.md, delivered there\n    Two: same in ~/proj/AGENTS.md, delivered there\n    Home only: delivered here, also in ~/.claude/CLAUDE.md')
+    expect(report).toContain('  ~/proj/AGENTS.md\n    One: delivered here, also in ~/.claude/CLAUDE.md\n    Two: delivered here, also in ~/.claude/CLAUDE.md\n    Project only: only here')
   })
 })
