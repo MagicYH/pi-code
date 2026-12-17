@@ -68,6 +68,20 @@ const snapshot = async (session: AgentSession): Promise<Snapshot> => {
   return result.details as Snapshot
 }
 
+type SystemMessage = { role: string; sections?: Record<string, string | null> }
+
+/** The system prompt the model is sent, sections included. pi records each run's prompt as
+ * a change to the earlier ones, where a null section is a removed one. */
+const systemText = (context: unknown): string => {
+  const sections = new Map<string, string>()
+  const changes = (context as { messages: SystemMessage[] }).messages.filter((message) => message.role === 'system').flatMap((message) => Object.entries(message.sections ?? {}))
+  for (const [name, text] of changes) {
+    if (text === null) sections.delete(name)
+    else sections.set(name, text)
+  }
+  return [...sections.values()].join('\n')
+}
+
 describe('todo session persistence through real Codemode', () => {
   it('keeps ten tasks and allocates eleven after reload and disk reopen', async () => {
     const fixture = setup()
@@ -91,6 +105,60 @@ describe('todo session persistence through real Codemode', () => {
       expect(await snapshot(session)).toEqual(live)
       const added = await fixture.call(session, 'todo', { action: 'add', text: 'Next' })
       expect((added.details as unknown as Snapshot).todos.at(-1)?.id).toBe(11)
+    } finally {
+      session.dispose()
+    }
+  })
+
+  it('reminds the model of unfinished todos and clears the list for good once every todo is completed', async () => {
+    const fixture = setup()
+    let session = await fixture.open(SessionManager.create(fixture.home))
+    try {
+      const prompts: string[] = []
+      const step = (calls: Parameters<typeof fauxToolCall>[1][]) => [
+        (context: unknown) => {
+          prompts.push(systemText(context))
+          return fauxAssistantMessage(
+            calls.map((args, index) => fauxToolCall('todo', args, { id: `step-${prompts.length}-${index}` })),
+            { stopReason: 'toolUse' },
+          )
+        },
+        fauxAssistantMessage('Done.'),
+      ]
+
+      fixture.faux.setResponses(
+        step([
+          { action: 'add', text: 'Build the API' },
+          { action: 'add', text: 'Write the docs' },
+        ]),
+      )
+      await session.prompt('Plan the work')
+      expect(prompts[0]).not.toContain('The todo list has unfinished items')
+      fixture.faux.setResponses(step([{ action: 'complete', id: 1 }]))
+      await session.prompt('Next step')
+      expect(prompts[1]).toContain('The todo list has unfinished items')
+      expect(prompts[1]).toContain('[ ] #1: Build the API\n[ ] #2: Write the docs')
+      expect((await snapshot(session)).todos.map((todo) => todo.status)).toEqual(['completed', 'pending'])
+
+      fixture.faux.setResponses(step([{ action: 'complete', id: 2 }]))
+      await session.prompt('Finish up')
+      expect(prompts[2]).toContain('[x] #1: Build the API\n[ ] #2: Write the docs')
+      // The run settled with every todo completed: the list is gone, on disk too.
+      expect(await snapshot(session)).toEqual({ action: 'list', todos: [], nextId: 1 })
+      const sessionFile = session.sessionFile
+      if (!sessionFile) throw new Error('Missing session file')
+      session.dispose()
+      session = await fixture.open(SessionManager.open(sessionFile))
+      expect(await snapshot(session)).toEqual({ action: 'list', todos: [], nextId: 1 })
+
+      fixture.faux.setResponses([
+        (context: unknown) => {
+          prompts.push(systemText(context))
+          return fauxAssistantMessage('Nothing left.')
+        },
+      ])
+      await session.prompt('Anything left?')
+      expect(prompts[3]).not.toContain('The todo list has unfinished items')
     } finally {
       session.dispose()
     }

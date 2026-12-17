@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import todoExtension, { layoutOverlay, type Todo } from '../extensions/todo.ts'
+import todoExtension, { layoutOverlay, type Todo, todoReminder } from '../extensions/todo.ts'
+import { runPromptChain } from './prompt-chain.ts'
 
 type Content = Array<{ type: string; text?: string }>
 type ToolResult = { content: Content; details?: { action: string; todos: Todo[]; nextId: number; error?: string } }
@@ -64,6 +65,7 @@ const fakeUI = (): FakeUI => {
 }
 
 interface Harness {
+  entries: Array<{ type: string; data: unknown }>
   call: (params: Record<string, unknown>) => Promise<ToolResult>
   fire: (name: string, event: unknown, ctx: unknown) => Promise<unknown>
   renderCall: (args: Record<string, unknown>) => string[]
@@ -83,10 +85,11 @@ type CommandConfig = {
 const setup = (): Harness => {
   const handlers = new Map<string, Handler>()
   const commands = new Map<string, CommandConfig>()
+  const entries: Harness['entries'] = []
   let tool: Record<string, (...a: never[]) => unknown> | undefined
 
   todoExtension({
-    appendEntry: () => {},
+    appendEntry: (type: string, data: unknown) => entries.push({ type, data }),
     on: (name: string, fn: Handler) => handlers.set(name, fn),
     registerCommand: (name: string, config: CommandConfig) => commands.set(name, config),
     registerTool: (t: Record<string, unknown>) => {
@@ -97,6 +100,7 @@ const setup = (): Harness => {
   const t = tool
 
   return {
+    entries,
     call: (params) => (t.execute as never as (id: string, p: unknown) => Promise<ToolResult>)('call-1', params),
     fire: async (name, event, ctx) => {
       const handler = handlers.get(name)
@@ -876,5 +880,71 @@ describe('replay with a failed todo call', () => {
 
     // The errored result must neither throw nor wipe the list it followed.
     expect((await h.call({ action: 'list' })).content[0].text).toBe('[ ] #1: kept')
+  })
+})
+
+describe('keeping the list from going stale', () => {
+  const promptFor = (h: Harness) => runPromptChain([(event, ctx) => h.fire('before_agent_start', event, ctx)])
+
+  it('puts the list and a request to update it in the system prompt while a todo is unfinished', async () => {
+    const h = setup()
+    await h.call({ action: 'add', text: 'Build the API' })
+    await h.call({ action: 'add', text: 'Write the docs' })
+    await h.call({ action: 'complete', id: 1 })
+    await h.call({ action: 'start', id: 2 })
+
+    const prompt = await promptFor(h)
+    expect(prompt).toContain(`<todo_list>\n${todoReminder([completed(1, 'Build the API'), { id: 2, text: 'Write the docs', status: 'in_progress' }])}\n</todo_list>`)
+    expect(prompt).toContain('[x] #1: Build the API\n[>] #2: Write the docs')
+    expect(prompt).toContain('including work a subagent finished')
+  })
+
+  it('leaves the system prompt alone with no todos or with every todo completed', async () => {
+    const h = setup()
+    expect(await promptFor(h)).not.toContain('todo_list')
+    await h.call({ action: 'add', text: 'Only task' })
+    await h.call({ action: 'complete', id: 1 })
+    expect(await promptFor(h)).not.toContain('todo_list')
+  })
+
+  it('appends the reminder to the prompt text on a pi without prompt sections', async () => {
+    const h = setup()
+    await h.call({ action: 'add', text: 'Open task' })
+    const result = (await h.fire('before_agent_start', { systemPrompt: 'BASE' }, {})) as { systemPrompt: string }
+    expect(result.systemPrompt).toBe(`BASE\n\n## Todo list\n\n${todoReminder([pending(1, 'Open task')])}`)
+  })
+
+  it('clears a fully completed list once the run settles, persisting the empty list and hiding the widget', async () => {
+    const h = setup()
+    const ui = fakeUI()
+    await h.fire('session_start', {}, branchCtx([], ui))
+    await h.call({ action: 'add', text: 'a' })
+    await h.call({ action: 'add', text: 'b' })
+    await h.call({ action: 'complete', id: 1 })
+    await h.call({ action: 'complete', id: 2 })
+    await h.fire('tool_execution_end', { toolName: 'todo', isError: false }, {})
+    expect(ui.widgetCalls.at(-1)?.content).toBeDefined()
+    const before = h.entries.length
+
+    await h.fire('agent_settled', { aborted: false }, {})
+
+    expect(h.entries.slice(before)).toEqual([{ type: 'pi-code:todo', data: { todos: [], nextId: 1 } }])
+    expect(ui.widgetCalls.at(-1)).toEqual({ key: 'todos', content: undefined })
+    expect((await h.call({ action: 'list' })).details?.todos).toEqual([])
+    expect((await h.call({ action: 'add', text: 'next' })).content[0].text).toBe('Added todo #1: next')
+  })
+
+  it('keeps a list with an unfinished todo, and does nothing for an empty one, when the run settles', async () => {
+    const h = setup()
+    await h.fire('agent_settled', { aborted: false }, {})
+    expect(h.entries).toEqual([])
+
+    await h.call({ action: 'add', text: 'a' })
+    await h.call({ action: 'add', text: 'b' })
+    await h.call({ action: 'complete', id: 1 })
+    const before = h.entries.length
+    await h.fire('agent_settled', { aborted: false }, {})
+    expect(h.entries.length).toBe(before)
+    expect((await h.call({ action: 'list' })).details?.todos.map((t) => t.status)).toEqual(['completed', 'pending'])
   })
 })

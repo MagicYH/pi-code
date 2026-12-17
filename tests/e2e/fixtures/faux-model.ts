@@ -14,6 +14,9 @@
  *   QUEUE     (parent in rpc mode) start a, b and c, which all ask a question, then stay
  *             busy: sleep, answer c unasked, say BUSY DONE. The questions of a and b must
  *             come after that, merged into one notice; answer them, then report
+ *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
+ *             (PLANNED). On the next prompt complete both and say whether the system
+ *             prompt carried the todo reminder (FINISHED reminded=yes|no)
  *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
@@ -98,6 +101,7 @@ function orchestrator(context: Context) {
 
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
+  if (first.includes('TODO')) return todoScript(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) {
     if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
@@ -121,6 +125,29 @@ function route(context: Context) {
   if (notices === 0) return fauxAssistantMessage([fauxToolCall('subagent', { agent: 'general-purpose', task: 'QUICK one', name: 'a' })])
   if (notices === 1) return fauxAssistantMessage([fauxToolCall('subagent', { agent: 'general-purpose', task: 'QUICK two', name: 'b' })])
   return fauxAssistantMessage([fauxToolCall('subagent', { status: true })])
+}
+
+/** TODO: one todo call per request, chosen by how many todo results the history holds. */
+const TODO_STEPS: ToolArgs[] = [
+  { action: 'add', text: 'Build the API' },
+  { action: 'add', text: 'Write the docs' },
+  { action: 'add', text: 'Ship it', activeForm: 'Shipping it' },
+  { action: 'complete', id: 1 },
+  { action: 'start', id: 3 },
+]
+const TODO_FINISH: ToolArgs[] = [
+  { action: 'complete', id: 2 },
+  { action: 'complete', id: 3 },
+]
+
+function todoScript(context: Context) {
+  const messages = context.messages
+  const done = messages.filter((message) => message.role === 'toolResult' && message.toolName === 'todo').length
+  if (done < TODO_STEPS.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_STEPS[done])])
+  if (done === TODO_STEPS.length && messages.at(-1)?.role === 'toolResult') return fauxAssistantMessage('PLANNED')
+  const finishing = done - TODO_STEPS.length
+  if (finishing < TODO_FINISH.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_FINISH[finishing])])
+  return fauxAssistantMessage(`FINISHED reminded=${yesNo(systemText(context).includes('The todo list has unfinished items'))}`)
 }
 
 const ASKING = 'waiting for your answer'
