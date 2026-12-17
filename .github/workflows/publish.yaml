@@ -1,6 +1,15 @@
 name: Publish
 
 on:
+  # A version bump merged to main releases itself: the release job creates the tag and
+  # the GitHub release, and the jobs after it publish in this same run. A release made
+  # with the run's GITHUB_TOKEN raises no `release` event, so nothing publishes twice.
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+  # A release created by hand still publishes.
   release:
     types:
       - published
@@ -24,11 +33,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Names the tag the jobs below build and publish. On a push it creates the release when
+  # package.json carries a version with no tag yet, and names none otherwise (a
+  # dependency bump also touches package.json), which skips every job below.
+  release:
+    name: Resolve the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the tag and the release for a merged version bump
+      pull-requests: read # read the release notes from the merged pull request
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The notes are the part of the merged pull request's body between
+      # <!-- release-notes --> and <!-- /release-notes -->; without those markers GitHub
+      # generates them from the pull requests since the previous release. The body is
+      # only ever written to a file, never expanded into a command.
+      - name: Resolve or create the release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ]; then
+            echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="v$(node -p "require('./package.json').version")"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "$tag already exists, so this push is not a version bump; nothing to release."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          notes_dir=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > "$notes_dir/body.md"
+          awk '{ sub(/\r$/, "") } /<!-- \/release-notes -->/ { keep = 0 } keep { print } /<!-- release-notes -->/ { keep = 1 }' "$notes_dir/body.md" > "$notes_dir/notes.md"
+          if grep -q '[^[:space:]]' "$notes_dir/notes.md"; then
+            notes=(--notes-file "$notes_dir/notes.md")
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" "${notes[@]}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   # The check runs the dev toolchain (vitest, biome, knip, tsc) and every devDependency it
   # loads, so it holds no token: a compromised one cannot mint the OIDC token the build
   # signs with or touch the tarball before it is packed and attested.
   check:
     name: Check
+    needs: [release]
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -39,7 +102,7 @@ jobs:
         with:
           # The tag, not the default branch: a dispatch recovery run must check the
           # commit the tag names.
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
 
       - name: Use Node.js
@@ -58,7 +121,7 @@ jobs:
 
   build:
     name: Build, attest, and pack
-    needs: [check]
+    needs: [release, check]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -75,7 +138,7 @@ jobs:
           # The tag, not the default branch: a dispatch recovery run must build the
           # commit the tag names. Comparing version strings alone cannot catch this,
           # since main keeps the same version until the next bump.
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
 
       # No dependency install here: npm pack needs only package.json and the files it
@@ -89,7 +152,7 @@ jobs:
 
       - name: Verify the tag matches package.json
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           pkg="v$(node -p "require('./package.json').version")"
@@ -125,7 +188,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
           TARBALL: ${{ steps.pack.outputs.tarball-name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           sigstore="${TARBALL}.sigstore.json"
