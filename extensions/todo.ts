@@ -11,6 +11,11 @@
  * in_progress todo back to pending. An optional activeForm label (present
  * continuous, e.g. "Writing tests") is shown while a todo is in_progress.
  *
+ * The list is kept from going stale the way Claude Code keeps its own: while
+ * any todo is unfinished, each run's system prompt carries the list and asks
+ * the model to update it, and once a run settles with every todo completed the
+ * list clears itself (the widget hides with it).
+ *
  * Mutations persist copied snapshots in branch-local custom session entries,
  * including calls nested inside other tools. Legacy tool result details still
  * replay on older branches. The same replay runs on session_start, session_tree,
@@ -21,6 +26,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionUIContext, SessionEntry, 
 import { matchesKey, Text, type TUI, truncateToWidth } from '@earendil-works/pi-tui'
 import { type Static, Type } from 'typebox'
 import { hasHumanUI } from './internal/human-ui.ts'
+import { addPromptSection } from './internal/prompt-options.ts'
 
 import { stringEnum } from './internal/string-enum.ts'
 
@@ -96,6 +102,14 @@ const listMark = (status: TodoStatus): string => {
 
 /** Plain-text list, shared by the list action and the non-terminal /todos path. */
 const plainTodoList = (todos: Todo[]): string => (todos.length ? todos.map((t) => `${listMark(t.status)} #${t.id}: ${t.text}`).join('\n') : 'No todos')
+
+/** Prompt section asking the model to bring an unfinished list up to date. */
+export const todoReminder = (todos: Todo[]): string =>
+  [
+    'The todo list has unfinished items:',
+    plainTodoList(todos),
+    'Keep it current: complete each todo whose work is done (todo action complete), including work a subagent finished, delete todos that no longer apply, and clear the list when nothing is left to do. Do not end your turn with finished work still open on the list. Do not mention this reminder to the user.',
+  ].join('\n\n')
 
 const overlayLabel = (todo: Todo, theme: Theme): string => {
   if (todo.status === 'completed') return theme.fg('dim', todo.text)
@@ -403,6 +417,26 @@ export default function todoExtension(pi: ExtensionAPI) {
   pi.on('session_compact', (_event, ctx) => replayAndRefresh(ctx))
   pi.on('session_shutdown', () => overlay.dispose())
 
+  // Claude Code reminds the model of a stale list; here every run that starts with
+  // unfinished todos (a user prompt or a subagent notice) carries the list.
+  pi.on('before_agent_start', (event) => {
+    if (todos.every((t) => t.status === 'completed')) return
+    const text = todoReminder(todos)
+    if (addPromptSection(event, 'todo_list', text)) return
+    return { systemPrompt: `${event.systemPrompt}\n\n## Todo list\n\n${text}` }
+  })
+
+  // As in Claude Code, a fully completed list goes away. Wait until the run has settled (no
+  // retry, compaction or queued continuation left), so the last tick stays visible while
+  // the agent is still working.
+  pi.on('agent_settled', () => {
+    if (todos.length === 0 || todos.some((t) => t.status !== 'completed')) return
+    todos = []
+    nextId = 1
+    pi.appendEntry(STATE_ENTRY_TYPE, { todos: [], nextId })
+    overlay.update()
+  })
+
   // Reads live state at render time; never replay the branch here (the
   // branch is stale until message_end runs after tool_execution_end).
   pi.on('tool_execution_end', (event) => {
@@ -484,6 +518,7 @@ export default function todoExtension(pi: ExtensionAPI) {
       'Use the todo tool to create todos for any multi-step work (3+ steps) or when the user gives you a list of tasks. Skip it for single trivial tasks and purely conversational requests.',
       "Keep exactly one todo in_progress at a time: mark a todo in_progress (todo action start) BEFORE beginning work on it, passing activeForm as a present-continuous label (e.g. 'Writing tests').",
       'Mark a todo completed (todo action complete) IMMEDIATELY after finishing it; never batch completions or leave finished work in_progress.',
+      'When a todo is done by a subagent or other background work, complete it once the result arrives, even if you have started another todo since. Before you end your turn, complete every finished todo and delete every todo that no longer applies.',
     ],
     parameters: TodoParams,
 
