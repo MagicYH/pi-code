@@ -25,6 +25,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
 import { claudeMdExcludeFiles, isExcludedPath, readClaudeMdExcludes } from './context-imports.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
+import { attachmentText, contextDedupMode, type DedupMode, deliveredContext, inlineRules } from './internal/context-dedup.ts'
 import { publishInstructionLoad } from './internal/instruction-events.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { type CompiledGlob, compileGlobs, matchesCompiledGlobs } from './internal/path-rules.ts'
@@ -374,6 +375,10 @@ export default function claudeRulesExtension(pi: ExtensionAPI) {
   // Every scoped rule of the session, the list attachTargets is rebuilt from when what was
   // attached leaves the context (see rearm below).
   let scopedTargets: AttachTarget[] = []
+  // How far a scoped rule whose text the prompt already holds is cut down when it attaches.
+  let dedup: DedupMode = 'section'
+  // The unscoped rules join a run's context files; the context report reads them here.
+  inlineRules.set(() => (rulesDisabled() ? [] : rules.files.map((file) => ({ ...file }))))
 
   pi.on('session_start', async (_event, ctx) => {
     // Project rules are repository text landing in the system prompt, so they load
@@ -409,6 +414,10 @@ export default function claudeRulesExtension(pi: ExtensionAPI) {
       { title: 'Global Rules', rules: globalRules, base: globalRulesBase },
       { title: 'Project Rules', rules: projectRules, base: projectRulesBase },
     ])
+
+    dedup = contextDedupMode()
+    // Nothing of this session is delivered yet; context-imports fills this in each run.
+    deliveredContext.set(undefined)
 
     const loaded = rulesLoadedMessage(globalRules, projectRules)
     if (loaded !== undefined && !rulesDisabled()) ctx.ui.notify(loaded, 'info')
@@ -469,7 +478,8 @@ export default function claudeRulesExtension(pi: ExtensionAPI) {
         remaining.push(target)
         continue
       }
-      bodies.push(target.body)
+      // A rule, or a section of one, that the prompt already holds becomes a pointer to it.
+      bodies.push(attachmentText({ path: target.file, content: target.body }, deliveredContext.get(), dedup))
       // The lazy attach is Claude's path_glob_match instruction load; the hooks
       // extension bridges the bus event to the InstructionsLoaded hook. Leaving
       // the working list also bounds the events to one per rule per session.

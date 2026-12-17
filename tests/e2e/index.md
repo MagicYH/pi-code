@@ -21,10 +21,11 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | File | What it is |
 |---|---|
 | [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO` |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH` |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) |
+| [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
 ## Cases
 
@@ -50,6 +51,19 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 |---|---|---|
 | lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given, an idle one its `SUMMARY`. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
 | reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+
+### `context-dedup.test.ts` (headless, and the TUI through tmux)
+
+Layout: `~/AGENTS.md`, `~/Project/AGENTS.md` and `~/Project/Source/AGENTS.md` share three sections under different titles and each has one of its own; cwd is `Source`.
+
+| Case | Script | Checks |
+|---|---|---|
+| delivers each repeated section once and every file its own sections | `CONTEXT` | Each shared section reaches the system prompt once, each file's own section once, with one pointer in each of the two earlier files. No leftover processes. |
+| delivers every copy with `PI_CODE_CONTEXT_DEDUP=off` | `CONTEXT` | Each shared section three times, no pointers. No leftover processes. |
+| skips CLAUDE.md files that copy or link an AGENTS.md, whatever directory they are in | `CONTEXT` with `--approve` | Adds `~/.claude/CLAUDE.md` (a copy of `~/AGENTS.md`), `~/Project/CLAUDE.md` (a copy of the `AGENTS.md` beside it) and `Source/CLAUDE.md` (a link to the `AGENTS.md` beside it). Deduped: the same counts as the first case, no pointer for the skipped copies. Off: the two copies are delivered too (shared sections five times), the link still once. No leftover processes. |
+| dedupes the memory a subagent loads for itself | `SUBCTX` | The parent delegates `CONTEXT` to a subagent, a `pi --mode rpc` child in the same directory; the child's own system prompt has the same counts as the first case. No leftover processes. |
+| attaches pointers for a subdirectory CLAUDE.md and a scoped rule whose text is already in context | `ATTACH` with the project trusted | `Source/sub/CLAUDE.md` copies `Source/AGENTS.md`, and a rule scoped to `sub/**` is one of its sections. Reading `sub/notes.txt` attaches two pointers and no marked text. Off: the read's result carries both in full. No leftover processes. |
+| reports the memory files and how alike they are when the session starts, and every section on /context-files | none (TUI) | Interactive pi shows the file list with sizes before and after, the similar pairs and the `/context-files` hint at startup; `/context-files` lists each file's sections as delivered there, only here, or also elsewhere. No leftover processes. |
 
 ## Shell end-to-end scripts
 

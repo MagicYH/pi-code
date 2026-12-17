@@ -17,6 +17,12 @@
  *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
  *             (PLANNED). On the next prompt complete both and say whether the system
  *             prompt carried the todo reminder (FINISHED reminded=yes|no)
+ *   CONTEXT   answer at once with how often each `MARK-<name>` token and each dedup
+ *             pointer occur in the system prompt (CONTEXT a=1 b=3 pointers=2)
+ *   SUBCTX    delegate `CONTEXT` to a subagent, which answers with the same counts for its
+ *             own system prompt, then report its answer
+ *   ATTACH    read sub/notes.txt, then count the marks and pointers the read's result
+ *             carries, which is where memory attached on a file touch lands (ATTACH a=1 pointers=2)
  *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
@@ -69,6 +75,7 @@ function child(context: Context) {
     const color = /ANSWER: (\w+)/.exec(text)?.[1]
     return fauxAssistantMessage(`final: painted ${color} [subagent=${yesNo(tools.has('subagent'))} question=${yesNo(tools.has('question'))} note=${yesNo(system.includes('NEEDS_INPUT'))}]`)
   }
+  if (text.includes('CONTEXT')) return fauxAssistantMessage(`final: ${contextCounts('CONTEXT', systemText(context))}`)
   if (text.includes('QUICK')) {
     const what = /QUICK (\w+)/.exec(text)?.[1]
     return fauxAssistantMessage(`final: done ${what}\nSUMMARY: did ${what} [asked=${yesNo(systemText(context).includes('SUMMARY:'))}]`)
@@ -84,6 +91,7 @@ const FIRST_CALL: Array<[string, ToolArgs]> = [
   ['PARALLEL', { tasks: [quick('one', 'a'), quick('two', 'b')] }],
   ['WIDGET', { tasks: [quick('one', 'a'), { agent: 'general-purpose', task: 'LONG job', name: 'b' }] }],
   ['CANCEL', { agent: 'general-purpose', task: 'LONG job', name: 'w1' }],
+  ['SUBCTX', { agent: 'general-purpose', task: 'CONTEXT please', name: 'c1' }],
 ]
 
 /** CANCEL after a tool result: wait a moment, cancel w1, then report the answer. */
@@ -102,6 +110,8 @@ function orchestrator(context: Context) {
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
   if (first.includes('TODO')) return todoScript(context)
+  if (first.includes('CONTEXT')) return contextScript(context)
+  if (first.includes('ATTACH')) return attachScript(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) {
     if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
@@ -148,6 +158,27 @@ function todoScript(context: Context) {
   const finishing = done - TODO_STEPS.length
   if (finishing < TODO_FINISH.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_FINISH[finishing])])
   return fauxAssistantMessage(`FINISHED reminded=${yesNo(systemText(context).includes('The todo list has unfinished items'))}`)
+}
+
+/** How often each `MARK-<name>` token and each dedup pointer occurs in `text`. */
+function contextCounts(label: string, text: string): string {
+  const counts = new Map<string, number>()
+  for (const [, name] of text.matchAll(/MARK-([\w-]+)/g)) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const marks = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name}=${count}`)
+  const pointers = text.match(/omitted: same (?:text|content)/gi)?.length ?? 0
+  return `${label} ${[...marks, `pointers=${pointers}`].join(' ')}`
+}
+
+/** CONTEXT: what reached the system prompt, counted, so a test can see repeats go. */
+function contextScript(context: Context) {
+  return fauxAssistantMessage(contextCounts('CONTEXT', systemText(context)))
+}
+
+/** ATTACH: touch a file below cwd, then count what its tool result carried. */
+function attachScript(context: Context) {
+  const last = context.messages.at(-1)
+  if (last?.role !== 'toolResult') return fauxAssistantMessage([fauxToolCall('read', { path: 'sub/notes.txt' })])
+  return fauxAssistantMessage(contextCounts('ATTACH', textOf(last)))
 }
 
 const ASKING = 'waiting for your answer'

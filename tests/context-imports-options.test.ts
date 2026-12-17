@@ -74,17 +74,21 @@ const decliningExternals = (cwd: string) => ({ ...approvingCtx(cwd), ui: { notif
 const startedIn = async (cwd: string, given: { flags?: Record<string, unknown>; ctx?: Record<string, unknown> } = {}) => {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>()
   const emitted: Array<{ channel: string; data: unknown }> = []
+  const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>()
   contextImports({
     on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => handlers.set(name, fn),
     events: { emit: (channel: string, data: unknown) => emitted.push({ channel, data }), on: () => () => {} },
     registerFlag: () => {},
+    registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, command.handler),
     getFlag: (name: string) => given.flags?.[name],
   } as never)
   const ctx = given.ctx ?? approvingCtx(cwd)
   await handlers.get('session_start')?.({}, ctx)
   return {
     turn: async (event: unknown) => (await handlers.get('before_agent_start')?.(event, ctx)) as { systemPrompt: string } | undefined,
+    tool: async (event: unknown) => (await handlers.get('tool_result')?.(event, ctx)) as { content: Array<{ text?: string }> } | undefined,
     loads: () => emitted.filter((entry) => entry.channel === INSTRUCTIONS_CHANNEL).map((entry) => entry.data),
+    command: (name: string, commandCtx: unknown) => commands.get(name)?.('', commandCtx),
   }
 }
 
@@ -492,5 +496,169 @@ describe('on a runtime that does not re-render the prompt', () => {
       ].join('\n\n'),
     )
     expect(event.systemPromptOptions).toEqual({ cwd, contextFiles: native })
+  })
+})
+
+describe('text repeated across context files', () => {
+  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out the way a personal AGENTS.md does, long enough that a pointer is cheaper than a second copy of it.\n`
+  /** The same guidelines kept in ~/AGENTS.md and in the project's AGENTS.md, each with
+   * one section of its own. pi loads both: it walks every directory above cwd. */
+  const layered = (): { cwd: string; native: ContextFile[]; general: string } => {
+    const generalBody = `# My rules\n\n${rule('1. Think first')}\n${rule('2. Keep it simple')}\n${rule('Home only')}`
+    const general = write(hoisted.home, 'AGENTS.md', generalBody)
+    const projectBody = `# Project rules\n\n${rule('1. Think first')}\n${rule('2. Keep it simple')}\n${rule('Project only')}`
+    const { cwd, native } = projectWith(projectBody, 'AGENTS.md')
+    return { cwd, native: [{ path: general, content: generalBody }, ...native], general }
+  }
+  const POINTER = (where: string) => `[Sections "1. Think first", "2. Keep it simple" omitted: same text in ${where}, later in this context.]`
+
+  afterEach(() => {
+    delete process.env.PI_CODE_CONTEXT_DEDUP
+  })
+
+  it('delivers repeated sections once, in their last copy, through the options', async () => {
+    const { cwd, native, general } = layered()
+    const session = await startedIn(cwd)
+    const event = renderingEvent(cwd, native)
+
+    expect(await session.turn(event)).toBeUndefined()
+
+    expect(event.systemPromptOptions.contextFiles).toEqual([{ path: general, content: `# My rules\n\n${POINTER(native[1].path)}\n\n${rule('Home only').trim()}` }, native[1]])
+    expect(event.systemPrompt.split('The guideline called 1. Think first')).toHaveLength(2)
+    expect(event.systemPrompt).toContain('Home only')
+  })
+
+  it('replaces the repeats in the prompt text pi before 0.86 hands over', async () => {
+    const { cwd, native, general } = layered()
+    const session = await startedIn(cwd)
+
+    const result = await session.turn(fixedEvent(cwd, native))
+
+    expect(result?.systemPrompt).toBe(assembledPrompt([{ path: general, content: `# My rules\n\n${POINTER(native[1].path)}\n\n${rule('Home only').trim()}` }, native[1]]))
+  })
+
+  it('delivers every copy when turned off', async () => {
+    process.env.PI_CODE_CONTEXT_DEDUP = 'off'
+    const { cwd, native } = layered()
+    const session = await startedIn(cwd)
+    const event = renderingEvent(cwd, native)
+
+    expect(await session.turn(event)).toBeUndefined()
+
+    expect(event.systemPromptOptions.contextFiles).toEqual(native)
+  })
+
+  it('announces every file it loaded, shortened or not', async () => {
+    const { cwd, native } = layered()
+    const session = await startedIn(cwd)
+    await session.turn(renderingEvent(cwd, native))
+
+    expect(session.loads()).toEqual(native.map((file) => expect.objectContaining({ file_path: file.path, load_reason: 'session_start' })))
+  })
+})
+
+describe('repeated text attached to a tool result', () => {
+  // Long enough that a pointer naming the file stays shorter than the section however long
+  // the temp directory is (C:\Users\RUNNER~1\AppData\Local\Temp\... on Windows): a pointer
+  // that costs more than the text it replaces is not used.
+  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out at the length that makes a pointer cheaper than a second copy of it. ${'It goes on about the same thing for a while. '.repeat(6)}\n`
+  const readResult = (relPath: string) => ({ toolName: 'read', input: { path: relPath }, content: [{ type: 'text', text: 'FILE BODY' }], isError: false })
+
+  afterEach(() => {
+    delete process.env.PI_CODE_CONTEXT_DEDUP
+  })
+
+  it('attaches a pointer for a subdirectory CLAUDE.md the prompt already holds, and its own sections in full', async () => {
+    const shared = `# Rules\n\n${rule('Shared one')}\n${rule('Shared two')}`
+    const { cwd, native } = projectWith(shared, 'AGENTS.md')
+    write(cwd, 'same/CLAUDE.md', shared)
+    write(cwd, 'more/CLAUDE.md', `# Module rules\n\n${rule('Shared one')}\n${rule('Module only')}`)
+    const session = await startedIn(cwd)
+    await session.turn(renderingEvent(cwd, native))
+
+    const same = (await session.tool(readResult('same/a.ts')))?.content.map((block) => block.text).join('\n') ?? ''
+    expect(same).toContain(instructionsBlock(join(cwd, 'same', 'CLAUDE.md'), `[Omitted: same content as ${native[0].path}, already in this context.]`))
+
+    const more = (await session.tool(readResult('more/a.ts')))?.content.map((block) => block.text).join('\n') ?? ''
+    expect(more).toContain(`# Module rules\n\n[Section "Shared one" omitted: same text in ${native[0].path}, earlier in this context.]\n\n${rule('Module only').trim()}`)
+  })
+
+  it('attaches the subdirectory CLAUDE.md in full when dedup is off', async () => {
+    process.env.PI_CODE_CONTEXT_DEDUP = 'off'
+    const shared = `# Rules\n\n${rule('Shared one')}`
+    const { cwd, native } = projectWith(shared, 'AGENTS.md')
+    write(cwd, 'same/CLAUDE.md', shared)
+    const session = await startedIn(cwd)
+    await session.turn(renderingEvent(cwd, native))
+
+    const same = (await session.tool(readResult('same/a.ts')))?.content.map((block) => block.text).join('\n') ?? ''
+    expect(same).toContain(instructionsBlock(join(cwd, 'same', 'CLAUDE.md'), shared.trim()))
+  })
+})
+
+describe('context report', () => {
+  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out at the length that makes a pointer cheaper than a second copy of it.\n`
+  /** ~/AGENTS.md and ~/proj/AGENTS.md sharing two sections, and a user CLAUDE.md that is a
+   * copy of ~/AGENTS.md: pi itself finds the two AGENTS.md by walking up from cwd. */
+  const layeredHome = (): string => {
+    const home = hoisted.home
+    const general = `# Mine\n\n${rule('One')}\n${rule('Two')}\n${rule('Home only')}`
+    write(home, 'AGENTS.md', general)
+    write(home, '.claude/CLAUDE.md', general)
+    const cwd = join(home, 'proj')
+    mkdirSync(join(cwd, '.git'), { recursive: true })
+    write(cwd, 'AGENTS.md', `# Project\n\n${rule('One')}\n${rule('Two')}\n${rule('Project only')}`)
+    return cwd
+  }
+  const notifying = (cwd: string, notes: string[]) => ({ ...approvingCtx(cwd), ui: { notify: (text: string) => notes.push(text), confirm: async () => true } })
+
+  afterEach(() => {
+    delete process.env.PI_CODE_SUBAGENT
+  })
+
+  it('reports the files, what was removed from each, and how alike they are when a session starts', async () => {
+    const cwd = layeredHome()
+    const notes: string[] = []
+    await startedIn(cwd, { ctx: notifying(cwd, notes) })
+
+    expect(notes).toHaveLength(1)
+    // Paths show with the platform's separator: ~\AGENTS.md on Windows.
+    const lines = notes[0].replace(/\\/g, '/').split('\n')
+    expect(lines[0]).toMatch(/^3 context files, [\d,]+ → [\d,]+ chars after removing repeated text$/)
+    expect(lines[1]).toMatch(/^ {2}~\/\.claude\/CLAUDE\.md +[\d,]+ {2}skipped: same content as ~\/AGENTS\.md$/)
+    expect(lines[2]).toMatch(/^ {2}~\/AGENTS\.md +[\d,]+ → [\d,]+$/)
+    expect(lines[3]).toMatch(/^ {2}~\/proj\/AGENTS\.md +[\d,]+$/)
+    expect(lines).toContain('Similar files (≥ 50%):')
+    expect(lines.some((line) => line.startsWith('  ~/.claude/CLAUDE.md ↔ ~/AGENTS.md  100%'))).toBe(true)
+    expect(lines.at(-1)).toBe('Details: /context-files')
+  })
+
+  it('shows no report in a subagent, with nobody to read it', async () => {
+    process.env.PI_CODE_SUBAGENT = '1'
+    const cwd = layeredHome()
+    const notes: string[] = []
+    await startedIn(cwd, { ctx: notifying(cwd, notes) })
+    expect(notes).toEqual([])
+  })
+
+  it('shows no report when piCode.contextReport is off', async () => {
+    const cwd = layeredHome()
+    write(process.env.PI_CODING_AGENT_DIR as string, 'settings.json', JSON.stringify({ piCode: { contextReport: 'off' } }))
+    const notes: string[] = []
+    await startedIn(cwd, { ctx: notifying(cwd, notes) })
+    expect(notes).toEqual([])
+  })
+
+  it('lists every section of every file on /context-files', async () => {
+    const cwd = layeredHome()
+    const notes: string[] = []
+    const session = await startedIn(cwd, { ctx: notifying(cwd, []) })
+    await session.command('context-files', notifying(cwd, notes))
+
+    expect(notes).toHaveLength(1)
+    const report = notes[0].replace(/\\/g, '/')
+    // The user CLAUDE.md, skipped whole as a copy of ~/AGENTS.md, has no section list.
+    expect(report).toContain('Sections:\n  ~/AGENTS.md\n    One: same in ~/proj/AGENTS.md, delivered there\n    Two: same in ~/proj/AGENTS.md, delivered there\n    Home only: delivered here, also in ~/.claude/CLAUDE.md')
+    expect(report).toContain('  ~/proj/AGENTS.md\n    One: delivered here, also in ~/.claude/CLAUDE.md\n    Two: delivered here, also in ~/.claude/CLAUDE.md\n    Project only: only here')
   })
 })
