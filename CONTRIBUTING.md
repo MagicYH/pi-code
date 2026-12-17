@@ -44,7 +44,7 @@ Commit subjects are imperative and specific, one topic per commit, for example `
 
 ## Releases
 
-Maintainers cut a release with a dedicated `release/x.y.z` pull request that bumps only `package.json` and the lockfile, titled `Release x.y.z`. Creating the GitHub release for the tag triggers the publish workflow, which packs, attests, and publishes to npm.
+Maintainers cut a release with a dedicated `release/x.y.z` pull request that bumps only `package.json` and the lockfile, titled `Release x.y.z`. Merging it releases it: when a push to `main` changes `package.json` to a version that has no tag yet, the publish workflow creates the tag `vx.y.z` and the GitHub release on that commit, then packs, attests, and publishes to npm in the same run. The release notes are the part of the pull request's description between `<!-- release-notes -->` and `<!-- /release-notes -->`; without those markers GitHub generates them from the pull requests merged since the previous release. A push that changes `package.json` without a new version releases nothing.
 
 [`scripts/release.sh`](scripts/release.sh) runs that whole sequence, from an open pull request to a verified package:
 
@@ -60,9 +60,11 @@ The SonarCloud checks run only when `SONAR_PROJECT_KEY` names a SonarCloud proje
 
 By hand, for work already on `main`:
 
-1. Open a `release/x.y.z` pull request that only runs `npm version x.y.z --no-git-tag-version` and commits `package.json` and `package-lock.json`, and merge it once its checks pass.
-2. Create the GitHub release `vx.y.z` on that merge commit. The publish workflow refuses a tag that does not match `package.json`.
+1. Open a `release/x.y.z` pull request that only runs `npm version x.y.z --no-git-tag-version` and commits `package.json` and `package-lock.json`, with the release notes between `<!-- release-notes -->` and `<!-- /release-notes -->` in its description, and merge it once its checks pass.
+2. Watch the publish workflow run for that merge commit. It creates the release `vx.y.z` and publishes.
 3. Confirm with `npm view @magicyh/pi-code version`.
+
+Creating a GitHub release by hand still publishes, as before; the workflow refuses a tag that does not match `package.json`. A release made by the workflow itself raises no `release` event (GitHub does not start workflows for events made with a run's own token), so nothing publishes twice. If that run fails after creating the release, re-run only its failed jobs, or run the Publish workflow by hand with the tag. Re-running all of its jobs finds the tag already there and publishes nothing.
 
 The workflow publishes through npm trusted publishing (OIDC), so it needs no token. That is set up once, after the package exists on npm: the first version is published by hand with `npm login` and `npm publish --provenance=false` (provenance needs CI), then the package's npm settings get a trusted publisher for GitHub Actions, repository `MagicYH/pi-code`, workflow `publish.yaml`.
 

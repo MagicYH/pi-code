@@ -10,6 +10,8 @@
 #   2. The SonarCloud findings API - a green quality gate can still carry findings.
 #   3. The SonarCloud quality-gate API - findings can be zero while the gate fails
 #      a condition such as new-code coverage.
+# Merging the version bump releases it: publish.yaml creates the tag and the GitHub
+# release (its notes are the bump PR's <!-- release-notes --> section) and publishes.
 # The publish is verified against the registry, not the pipeline's exit code.
 # The SonarCloud checks (2 and 3) run only when SONAR_PROJECT_KEY names a project.
 set -u
@@ -89,7 +91,9 @@ wait_npm() {
 # exit code, the pipe trap every other gate here avoids.
 create_bump_pr() {
   local version=$1 url
-  url=$(gh pr create --title "Release $version" --body "Version bump to $version.") && {
+  local body
+  body=$(printf 'Version bump to %s.\n\n<!-- release-notes -->\n%s\n<!-- /release-notes -->\n' "$version" "$NOTES")
+  url=$(gh pr create --title "Release $version" --body "$body") && {
     echo "${url##*/}"
     return 0
   }
@@ -109,11 +113,10 @@ BRANCH=$(gh pr view "$PR" --json headRefName -q .headRefName) \
   && git push origin "HEAD:release/$VERSION" \
   && BUMP_PR=$(create_bump_pr "$VERSION") \
   && wait_ci "release/$VERSION" && gate "$BUMP_PR" \
+  && RELEASE_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
   && gh pr merge "$BUMP_PR" --squash --delete-branch \
   && git checkout main && git pull \
-  && RELEASE_SHA=$(gh pr view "$BUMP_PR" --json mergeCommit -q .mergeCommit.oid) && [ -n "$RELEASE_SHA" ] \
-  && RELEASE_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-  && gh release create "v$VERSION" --target "$RELEASE_SHA" --title "$VERSION" --notes "$NOTES" \
   && wait_publish "$RELEASE_AT" \
+  && gh release view "v$VERSION" > /dev/null \
   && wait_npm "$VERSION" \
   && echo "RELEASED-$VERSION"
