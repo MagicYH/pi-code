@@ -74,11 +74,12 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { type ExtensionAPI, type ExtensionContext, getAgentDir, loadProjectContextFiles } from '@earendil-works/pi-coding-agent'
 import { ADD_DIR_FLAG, ADD_DIR_FLAG_OPTIONS, setAddDirReader } from './internal/add-dir-flag.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
-import { contextDedupMode, type DedupMode, dedupeContextFiles } from './internal/context-dedup.ts'
+import { attachmentText, contextDedupMode, contextReportEnabled, type DedupMode, type DedupResult, dedupeContextFiles, dedupeWithOutcomes, deliveredContext, inlineRules, sectionReports, similarPairs } from './internal/context-dedup.ts'
 import { AGENTS_FILE_NAMES } from './internal/context-files.ts'
+import { fullReport, startupReport } from './internal/context-report.ts'
 import { externalImportDecision, externalImportKey, rememberExternalImportDecision } from './internal/external-imports.ts'
 import { hasHumanUI } from './internal/human-ui.ts'
 import { type InstructionLoadEvent, memoryTypeForPath, publishInstructionLoad } from './internal/instruction-events.ts'
@@ -678,6 +679,8 @@ interface NestedLoadContext {
   touched: string
   /** Paths already in the system prompt, so a nested @import does not repeat one. */
   launchLoaded: string[]
+  /** How far a body already in context is replaced by a pointer (internal/context-dedup). */
+  dedup: DedupMode
 }
 
 /** One nested context file's block and the instruction loads it should announce, or
@@ -709,7 +712,8 @@ function nestedContextBlock(file: string, dir: string, load: NestedLoadContext):
     read: true,
     // The refusal notice rides along, so an import this file names and does not get is
     // as visible here as it is at launch.
-    text: [instructionsBlock(file, body), ...imports.map((entry) => `### ${entry.path}\n\n${stripBlockComments(entry.body)}`)].join('\n\n') + refusedImportsAddition(budget.refused),
+    // A file, or a section of one, that the prompt already holds becomes a pointer to it.
+    text: [instructionsBlock(file, attachmentText({ path: file, content: body }, deliveredContext.get(), load.dedup)), ...imports.map((entry) => `### ${entry.path}\n\n${stripBlockComments(entry.body)}`)].join('\n\n') + refusedImportsAddition(budget.refused),
     events: [
       { file_path: file, memory_type: memoryTypeForPath(file, load.home, load.projectRoot), load_reason: 'nested_traversal', trigger_file_path: load.touched },
       ...imports.map((entry) => ({
@@ -1270,6 +1274,13 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     // Read after the local-context flow so an approval it just recorded is honored.
     projectApproved = isProjectApprovedSilently(ctx)
     gatedFilesApproved = isGatedFileApproved(ctx)
+    deliveredContext.set(undefined)
+    // A report must never take the session down with it.
+    try {
+      await reportAtStart(ctx)
+    } catch {
+      // nothing to report
+    }
   })
 
   /** The launch-time expansion, asking about what it refuses for leaving the project
@@ -1302,18 +1313,76 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     return envCache
   }
 
-  pi.on('before_agent_start', async (event, ctx) => {
+  /** The memory a run delivers, before the dedup pass: every source exclude-checked and
+   * comment-stripped, imports expanded, in Claude's order. One assembly serves the turn
+   * and the report, so the report describes what a turn delivers. `ask` is whether the
+   * external-import dialog may be shown; without it the remembered answer applies. */
+  const collectMemory = async (cwd: string, native: ContextFile[], ctx: ExtensionContext | undefined, ask: boolean) => {
     const home = os.homedir()
-    const cwd = event.systemPromptOptions?.cwd ?? process.cwd()
-    const native: Array<{ path: string; content: string }> = event.systemPromptOptions?.contextFiles ?? []
-
-    const { managed, excludeGlobs, projectRoot, dedup } = environmentFor(cwd, home)
+    const env = environmentFor(cwd, home)
     // CLAUDE_CODE_DISABLE_CLAUDE_MDS also covers pi's own auto-discovered native context
     // files ("including... auto memory files"), which session_start's gate cannot reach
     // since pi loads them itself. Routing through the exclusion path already used for
     // claudeMdExcludes drops the block, strips the InstructionsLoaded event, and skips
     // import expansion for it, exactly as an excluded file already does.
-    const excluded = (absPath: string): boolean => process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS === '1' || isExcludedPath(absPath, excludeGlobs, home)
+    const excluded = (absPath: string): boolean => process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS === '1' || isExcludedPath(absPath, env.excludeGlobs, home)
+    // pi's files that survive claudeMdExcludes, comment-stripped (rewriteNativeBlocks
+    // makes the same cut in the prompt text).
+    const kept = native.filter((file) => !excluded(file.path)).map((file) => ({ path: file.path, content: stripBlockComments(file.content) }))
+
+    // The user CLAUDE.md is the user's own file (no approval gate) but respects
+    // claudeMdExcludes and comment-stripping like every other file. It gets its own block
+    // and joins the import-expansion set below, so its @imports resolve.
+    const keptUser = keptMemoryFile(userContext, excluded)
+    const managedFile = stripBlockComments(readManagedClaudeMdFile()).trim()
+    const keptLocals = localContexts.filter((local) => !excluded(local.path)).map((local) => ({ path: local.path, content: stripBlockComments(local.content) }))
+
+    // Repo-controlled text, so gated on the same approval as the locals and the
+    // ./.claude/CLAUDE.md; read per run rather than at session start because only the
+    // run's contextFiles say which file pi actually chose per directory.
+    const keptSiblings = (projectApproved ? siblingClaudeMdFiles(native) : []).filter((sibling) => !excluded(sibling.path)).map((sibling) => ({ path: sibling.path, content: stripBlockComments(sibling.content) }))
+
+    // Its @imports resolve at project roots (rootsForImporter).
+    const keptProjectDotClaude = keptDotClaudeMd(projectDotClaude, native, keptSiblings, excluded)
+
+    // The user CLAUDE.md and ./.claude/CLAUDE.md join the import-expansion set so their
+    // @imports resolve (each at roots scoped to it, via rootsForImporter); their own
+    // bodies are placed separately, so expansion only surfaces what they import.
+    const contextFiles = [...kept, ...presentFile(keptUser), ...keptSiblings, ...presentFile(keptProjectDotClaude), ...keptLocals]
+
+    // Everything the expansion depends on, hashed: a turn whose inputs match the memo
+    // and whose recorded mtimes are unchanged reuses the previous expansion outright.
+    const addDirsRaw = addDirsFlagValue()
+    const expandWith = (externalApproved: boolean) => {
+      const memoKey = buildImportMemoKey({ cwd, home, projectApproved, externalApproved, addDirsRaw, excludeGlobs: env.excludeGlobs, native, localContexts, userContext, projectDotClaude, managedFile, contextFiles })
+      return resolveImports(memoKey, { native, context: contextFiles, siblings: keptSiblings }, { home, cwd, excluded, externalApproved })
+    }
+
+    // Claude's external-import dialog. Asked from the refusals the expansion just
+    // produced, so the files named are exactly the files the answer governs, and asked
+    // at the run rather than at session start because only the run knows which context
+    // files pi actually loaded. Once per project: the answer is remembered either way.
+    const { extras, budget, imported } = ask ? await expandAskingAboutExternals(cwd, ctx, expandWith) : expandWith(externalImportDecision(externalImportKey(cwd)) === true)
+
+    const ordered = memoryEntries({ managedFile, managedKey: env.managed.claudeMd, user: keptUser, native: kept, siblings: keptSiblings, alternate: keptProjectDotClaude, locals: keptLocals, extras, imported }, { config: claudeConfigDir(home), cwd })
+    return { home, env, excluded, keptUser, keptLocals, keptSiblings, keptProjectDotClaude, contextFiles, extras, budget, imported, ordered }
+  }
+
+  /** The dedup pass over a run's memory, in Claude's order. Every source is one list, so it
+   * sees all of it: native, user, sibling, alternate, rule, local, add-dir and imported files
+   * alike. Managed memory is left as deployed and does not shorten anything else. */
+  const dedupeMemory = (ordered: ContextFile[], mode: DedupMode): DedupResult => {
+    const managedPaths = new Set([managedClaudeMdPath(), MANAGED_CLAUDE_MD_PATH])
+    return dedupeWithOutcomes(ordered, mode, { pinned: (file) => managedPaths.has(file.path) })
+  }
+
+  pi.on('before_agent_start', async (event, ctx) => {
+    const cwd = event.systemPromptOptions?.cwd ?? process.cwd()
+    const native: Array<{ path: string; content: string }> = event.systemPromptOptions?.contextFiles ?? []
+
+    const memory = await collectMemory(cwd, native, ctx, true)
+    const { home, excluded, keptUser, keptLocals, keptSiblings, keptProjectDotClaude, contextFiles, extras, budget, imported } = memory
+    const { managed, projectRoot, dedup } = memory.env
 
     // claudeMdExcludes drops an excluded file's block from the assembled prompt and
     // from import expansion; surviving blocks get block-level comments stripped.
@@ -1334,48 +1403,12 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     prompt = deduped.prompt
     changed ||= deduped.changed
 
-    // The user CLAUDE.md is the user's own file (no approval gate) but respects
-    // claudeMdExcludes and comment-stripping like every other file. It is kept here so it
-    // both gets its own block (via prependMemoryBlocks) and joins the import-expansion set
-    // below, so its @imports resolve.
-    const keptUser = keptMemoryFile(userContext, excluded)
-
     // Prepend the managed and user memory blocks (managed file, managed key, user), the
-    // blocks Claude loads ahead of pi's native project context. managedFile comes back
-    // because it also seeds the import memo key below.
+    // blocks Claude loads ahead of pi's native project context.
     const top = prependMemoryBlocks(prompt, changed, keptUser, managed, announce)
     prompt = top.prompt
     changed = top.changed
-    const managedFile = top.managedFile
 
-    const keptLocals = localContexts.filter((local) => !excluded(local.path)).map((local) => ({ path: local.path, content: stripBlockComments(local.content) }))
-
-    // Repo-controlled text, so gated on the same approval as the locals and the
-    // ./.claude/CLAUDE.md; read here rather than at session start because only the
-    // turn's contextFiles say which file pi actually chose per directory.
-    const keptSiblings = (projectApproved ? siblingClaudeMdFiles(native) : []).filter((sibling) => !excluded(sibling.path)).map((sibling) => ({ path: sibling.path, content: stripBlockComments(sibling.content) }))
-
-    // Its @imports resolve at project roots (rootsForImporter).
-    const keptProjectDotClaude = keptDotClaudeMd(projectDotClaude, native, keptSiblings, excluded)
-
-    // The user CLAUDE.md and ./.claude/CLAUDE.md join the import-expansion set so their
-    // @imports resolve (each at roots scoped to it, via rootsForImporter); their own
-    // bodies are placed separately, so expansion only surfaces what they import.
-    const contextFiles = [...rewrite.kept, ...presentFile(keptUser), ...keptSiblings, ...presentFile(keptProjectDotClaude), ...keptLocals]
-
-    // Everything the expansion depends on, hashed: a turn whose inputs match the memo
-    // and whose recorded mtimes are unchanged reuses the previous expansion outright.
-    const addDirsRaw = addDirsFlagValue()
-    const expandWith = (externalApproved: boolean) => {
-      const memoKey = buildImportMemoKey({ cwd, home, projectApproved, externalApproved, addDirsRaw, excludeGlobs, native, localContexts, userContext, projectDotClaude, managedFile, contextFiles })
-      return resolveImports(memoKey, { native, context: contextFiles, siblings: keptSiblings }, { home, cwd, excluded, externalApproved })
-    }
-
-    // Claude's external-import dialog. Asked from the refusals the expansion just
-    // produced, so the files named are exactly the files the answer governs, and asked
-    // here rather than at session start because only this event knows which context
-    // files pi actually loaded. Once per project: the answer is remembered either way.
-    const { extras, budget, imported } = await expandAskingAboutExternals(cwd, ctx, expandWith)
     launchLoadedPaths = realRoots([...contextFiles.map((file) => file.path), ...imported.map((entry) => entry.path)])
 
     // Project memory precedes local memory, so the ./.claude/CLAUDE.md block leads the
@@ -1388,17 +1421,54 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const refusedNotice = refusedImportsAddition(budget.refused)
     addition += refusedNotice
 
-    const ordered = memoryEntries({ managedFile, managedKey: managed.claudeMd, user: keptUser, native: rewrite.kept, siblings: keptSiblings, alternate: keptProjectDotClaude, locals: keptLocals, extras, imported }, { config: claudeConfigDir(home), cwd })
-    // In Claude's order every source is one list, so the dedup sees all of it: native,
-    // user, sibling, alternate, local, add-dir and imported files alike. Managed memory is
-    // left as deployed and does not shorten anything else.
-    const managedPaths = new Set([managedClaudeMdPath(), MANAGED_CLAUDE_MD_PATH])
-    const entries = dedupeContextFiles(ordered, dedup, { pinned: (file) => managedPaths.has(file.path) })
-    if (deliverThroughOptions(event, entries, memoryNotices(budget, refusedNotice))) return
+    const result = dedupeMemory(memory.ordered, dedup)
+    // What a tool result attaches later is compared with this (subdirectory CLAUDE.md
+    // here, path-scoped rules in claude-rules).
+    deliveredContext.set(result.index)
+    if (deliverThroughOptions(event, result.files, memoryNotices(budget, refusedNotice))) return
     if (!changed && addition.length === 0) return
 
     return { systemPrompt: prompt + addition }
   })
+
+  /** pi's own context files as it loads them at startup, plus the unscoped rules
+   * claude-rules adds to them, for a report made outside a run. */
+  const startupNativeFiles = (cwd: string): ContextFile[] => {
+    const disabled = process.argv.includes('--no-context-files') || process.argv.includes('-nc')
+    const files = disabled ? [] : loadProjectContextFiles({ cwd, agentDir: getAgentDir() }).map((file) => ({ path: file.path, content: file.content }))
+    return [...files, ...(inlineRules.get()?.() ?? [])]
+  }
+
+  /** The memory a run in `cwd` would deliver, the dedup pass over it, and the files the
+   * report compares (managed memory left out: it is never shortened). */
+  const analyze = async (ctx: ExtensionContext) => {
+    const memory = await collectMemory(ctx.cwd, startupNativeFiles(ctx.cwd), ctx, false)
+    const result = dedupeMemory(memory.ordered, memory.env.dedup)
+    const managedPaths = new Set([managedClaudeMdPath(), MANAGED_CLAUDE_MD_PATH])
+    const compared = memory.ordered.filter((file) => !managedPaths.has(file.path))
+    return { home: memory.home, mode: memory.env.dedup, ordered: memory.ordered, result, compared }
+  }
+
+  // The report of what memory a session loads and how alike it is: shown when an
+  // interactive session with two or more memory files starts, and in full on request.
+  pi.registerCommand?.('context-files', {
+    description: 'List the memory files in context, what was removed as repeated, and how alike they are',
+    handler: async (_args, ctx) => /* NOSONAR typescript:S7503 - pi types a command handler as returning Promise<void> */ {
+      const report = await analyze(ctx)
+      if (report.ordered.length === 0) {
+        ctx.ui.notify('No memory files are in context.', 'info')
+        return
+      }
+      ctx.ui.notify(fullReport(report.result.outcomes, similarPairs(report.compared), sectionReports(report.compared), report.home, report.mode), 'info')
+    },
+  })
+
+  const reportAtStart = async (ctx: ExtensionContext): Promise<void> => {
+    if (!hasHumanUI(ctx) || !contextReportEnabled()) return
+    const report = await analyze(ctx)
+    if (report.ordered.length < 2) return
+    ctx.ui.notify(startupReport(report.result.outcomes, similarPairs(report.compared), report.home, report.mode), 'info')
+  }
 
   // Claude's nested traversal: CLAUDE.md and CLAUDE.local.md below the working
   // directory are not loaded at launch but "are included when Claude reads files in
@@ -1426,7 +1496,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const home = os.homedir()
     const projectRoot = checkoutRoot(ctx.cwd)
     const excludeGlobs = readClaudeMdExcludes(claudeMdExcludeFiles(ctx.cwd, home, projectApproved), readManagedSettings())
-    const load: NestedLoadContext = { home, cwd: ctx.cwd, realCwd, projectRoot, excludeGlobs, touched, launchLoaded: launchLoadedPaths }
+    const load: NestedLoadContext = { home, cwd: ctx.cwd, realCwd, projectRoot, excludeGlobs, touched, launchLoaded: launchLoadedPaths, dedup: environmentFor(ctx.cwd, home).dedup }
     const { bodies, events } = nestedContextAttachments(touchedDir, load, nestedLoaded, gatedFilesApproved)
     for (const loaded of events) announce(loaded)
     if (bodies.length === 0) return

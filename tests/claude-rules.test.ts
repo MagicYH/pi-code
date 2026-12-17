@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import claudeRules, { formatRulePointer, parseFrontmatter, pathMatchesGlobs, pendingScopedRuleCount } from '../extensions/claude-rules.ts'
 import contextImports, { instructionsBlock, setManagedClaudeMdPath } from '../extensions/context-imports.ts'
+import { dedupeWithOutcomes, deliveredContext } from '../extensions/internal/context-dedup.ts'
 import { INSTRUCTIONS_CHANNEL } from '../extensions/internal/instruction-events.ts'
 import { setManagedSettingsPath } from '../extensions/internal/managed-settings.ts'
 import { globCompileStats } from '../extensions/internal/path-rules.ts'
@@ -182,6 +183,31 @@ describe('extension wiring', () => {
 
     const edited = await handlers.get('tool_result')?.({ toolName: 'edit', input: { file_path: 'db/schema.sql' }, content: [{ type: 'text', text: 'FILE BODY' }], isError: false }, { cwd })
     expect(injectedTexts(edited).join('\n')).toContain('Use parameterized queries.')
+  })
+
+  it('attaches a pointer instead of a scoped rule whose text is already in context', async () => {
+    const body = '## Queries\n\nUse parameterized queries everywhere, and never build SQL by joining strings together.'
+    const cwd = projectWithRule(`---\npaths:\n  - "db/**"\n---\n${body}`)
+    const handlers = wire()
+    await handlers.get('session_start')?.({}, approvedCtx(cwd))
+    // What context-imports records after a run: the project AGENTS.md holds the same text.
+    deliveredContext.set(dedupeWithOutcomes([{ path: join(cwd, 'AGENTS.md'), content: body }], 'section').index)
+
+    const attached = injectedTexts(await handlers.get('tool_result')?.(readResult('db/schema.sql'), { cwd }))
+
+    expect(attached).toEqual(['FILE BODY', `[Omitted: same content as ${join(cwd, 'AGENTS.md')}, already in this context.]`])
+  })
+
+  it('attaches a scoped rule in full when PI_CODE_CONTEXT_DEDUP is off', async () => {
+    vi.stubEnv('PI_CODE_CONTEXT_DEDUP', 'off')
+    const body = '## Queries\n\nUse parameterized queries everywhere, and never build SQL by joining strings together.'
+    const cwd = projectWithRule(`---\npaths:\n  - "db/**"\n---\n${body}`)
+    const handlers = wire()
+    await handlers.get('session_start')?.({}, approvedCtx(cwd))
+    deliveredContext.set(dedupeWithOutcomes([{ path: join(cwd, 'AGENTS.md'), content: body }], 'section').index)
+
+    expect(injectedTexts(await handlers.get('tool_result')?.(readResult('db/schema.sql'), { cwd }))).toEqual(['FILE BODY', body])
+    vi.unstubAllEnvs()
   })
 
   it('attaches a scoped project rule when a matching file is touched, once per session', async () => {
