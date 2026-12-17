@@ -77,6 +77,7 @@ import * as path from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { ADD_DIR_FLAG, ADD_DIR_FLAG_OPTIONS, setAddDirReader } from './internal/add-dir-flag.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
+import { contextDedupMode, type DedupMode, dedupeContextFiles } from './internal/context-dedup.ts'
 import { AGENTS_FILE_NAMES } from './internal/context-files.ts'
 import { externalImportDecision, externalImportKey, rememberExternalImportDecision } from './internal/external-imports.ts'
 import { hasHumanUI } from './internal/human-ui.ts'
@@ -541,6 +542,38 @@ function rewriteNativeBlocks(prompt: string, native: Array<{ path: string; conte
     kept.push({ path: file.path, content: stripped })
   }
   return { prompt, changed, kept }
+}
+
+/** The text-path counterpart of the options-path dedup: pi's native blocks, already
+ * rewritten by rewriteNativeBlocks, with text a later native block repeats replaced by
+ * pointers (see internal/context-dedup). Same exact-substring discipline: a block that is
+ * not found is left alone. Only the native blocks are compared here, since the text path
+ * places the other memory in sections of its own rather than in Claude's order. */
+function dedupeNativeBlocks(prompt: string, kept: Array<{ path: string; content: string }>, mode: DedupMode): { prompt: string; changed: boolean } {
+  const deduped = dedupeContextFiles(kept, mode)
+  let changed = false
+  let next = 0
+  for (const file of kept) {
+    const wrapper = instructionsBlock(file.path, file.content)
+    const after = deduped[next]
+    if (after === undefined || after.path !== file.path) {
+      // Dropped: the same file under a later name carries it.
+      const removed = removeBlock(prompt, wrapper)
+      if (removed !== null) {
+        prompt = removed
+        changed = true
+      }
+      continue
+    }
+    next += 1
+    if (after.content === file.content) continue
+    const replaced = replaceBlock(prompt, wrapper, instructionsBlock(file.path, after.content))
+    if (replaced !== null) {
+      prompt = replaced
+      changed = true
+    }
+  }
+  return { prompt, changed }
 }
 
 /** Claude's --add-dir memory files, minus any pi already loaded natively (added to
@@ -1106,7 +1139,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
   // re-recursing every @import. A brand-new file satisfying a previously missing
   // @import is picked up when any recorded stat token moves (or next session),
   // which is already fresher than Claude, which loads context once at session start.
-  let envCache: { cwd: string; managed: Record<string, unknown>; excludeGlobs: string[]; projectRoot: string } | undefined
+  let envCache: { cwd: string; managed: Record<string, unknown>; excludeGlobs: string[]; projectRoot: string; dedup: DedupMode } | undefined
   let importMemo:
     | {
         key: string
@@ -1264,7 +1297,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
   const environmentFor = (cwd: string, home: string): NonNullable<typeof envCache> => {
     if (envCache?.cwd !== cwd) {
       const managedNow = readManagedSettings()
-      envCache = { cwd, managed: managedNow, excludeGlobs: readClaudeMdExcludes(claudeMdExcludeFiles(cwd, home, projectApproved), managedNow), projectRoot: checkoutRoot(cwd) }
+      envCache = { cwd, managed: managedNow, excludeGlobs: readClaudeMdExcludes(claudeMdExcludeFiles(cwd, home, projectApproved), managedNow), projectRoot: checkoutRoot(cwd), dedup: contextDedupMode() }
     }
     return envCache
   }
@@ -1274,7 +1307,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const cwd = event.systemPromptOptions?.cwd ?? process.cwd()
     const native: Array<{ path: string; content: string }> = event.systemPromptOptions?.contextFiles ?? []
 
-    const { managed, excludeGlobs, projectRoot } = environmentFor(cwd, home)
+    const { managed, excludeGlobs, projectRoot, dedup } = environmentFor(cwd, home)
     // CLAUDE_CODE_DISABLE_CLAUDE_MDS also covers pi's own auto-discovered native context
     // files ("including... auto memory files"), which session_start's gate cannot reach
     // since pi loads them itself. Routing through the exclusion path already used for
@@ -1294,6 +1327,12 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     for (const file of rewrite.kept) {
       announce({ file_path: file.path, memory_type: memoryTypeForPath(file.path, home, projectRoot), load_reason: 'session_start' })
     }
+    // Text that several of pi's context files repeat (the same guidelines in ~/AGENTS.md
+    // and every project level below it) is kept once, in its last copy. The kept bodies
+    // themselves stay whole: imports, events and the memo work from what was loaded.
+    const deduped = dedupeNativeBlocks(prompt, rewrite.kept, dedup)
+    prompt = deduped.prompt
+    changed ||= deduped.changed
 
     // The user CLAUDE.md is the user's own file (no approval gate) but respects
     // claudeMdExcludes and comment-stripping like every other file. It is kept here so it
@@ -1349,7 +1388,12 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const refusedNotice = refusedImportsAddition(budget.refused)
     addition += refusedNotice
 
-    const entries = memoryEntries({ managedFile, managedKey: managed.claudeMd, user: keptUser, native: rewrite.kept, siblings: keptSiblings, alternate: keptProjectDotClaude, locals: keptLocals, extras, imported }, { config: claudeConfigDir(home), cwd })
+    const ordered = memoryEntries({ managedFile, managedKey: managed.claudeMd, user: keptUser, native: rewrite.kept, siblings: keptSiblings, alternate: keptProjectDotClaude, locals: keptLocals, extras, imported }, { config: claudeConfigDir(home), cwd })
+    // In Claude's order every source is one list, so the dedup sees all of it: native,
+    // user, sibling, alternate, local, add-dir and imported files alike. Managed memory is
+    // left as deployed and does not shorten anything else.
+    const managedPaths = new Set([managedClaudeMdPath(), MANAGED_CLAUDE_MD_PATH])
+    const entries = dedupeContextFiles(ordered, dedup, { pinned: (file) => managedPaths.has(file.path) })
     if (deliverThroughOptions(event, entries, memoryNotices(budget, refusedNotice))) return
     if (!changed && addition.length === 0) return
 

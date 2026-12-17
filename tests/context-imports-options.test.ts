@@ -494,3 +494,61 @@ describe('on a runtime that does not re-render the prompt', () => {
     expect(event.systemPromptOptions).toEqual({ cwd, contextFiles: native })
   })
 })
+
+describe('text repeated across context files', () => {
+  const rule = (title: string) => `## ${title}\n\nThe guideline called ${title}, spelled out the way a personal AGENTS.md does, long enough that a pointer is cheaper than a second copy of it.\n`
+  /** The same guidelines kept in ~/AGENTS.md and in the project's AGENTS.md, each with
+   * one section of its own. pi loads both: it walks every directory above cwd. */
+  const layered = (): { cwd: string; native: ContextFile[]; general: string } => {
+    const generalBody = `# My rules\n\n${rule('1. Think first')}\n${rule('2. Keep it simple')}\n${rule('Home only')}`
+    const general = write(hoisted.home, 'AGENTS.md', generalBody)
+    const projectBody = `# Project rules\n\n${rule('1. Think first')}\n${rule('2. Keep it simple')}\n${rule('Project only')}`
+    const { cwd, native } = projectWith(projectBody, 'AGENTS.md')
+    return { cwd, native: [{ path: general, content: generalBody }, ...native], general }
+  }
+  const POINTER = (where: string) => `[Sections "1. Think first", "2. Keep it simple" omitted: same text in ${where}, later in this context.]`
+
+  afterEach(() => {
+    delete process.env.PI_CODE_CONTEXT_DEDUP
+  })
+
+  it('delivers repeated sections once, in their last copy, through the options', async () => {
+    const { cwd, native, general } = layered()
+    const session = await startedIn(cwd)
+    const event = renderingEvent(cwd, native)
+
+    expect(await session.turn(event)).toBeUndefined()
+
+    expect(event.systemPromptOptions.contextFiles).toEqual([{ path: general, content: `# My rules\n\n${POINTER(native[1].path)}\n\n${rule('Home only').trim()}` }, native[1]])
+    expect(event.systemPrompt.split('The guideline called 1. Think first')).toHaveLength(2)
+    expect(event.systemPrompt).toContain('Home only')
+  })
+
+  it('replaces the repeats in the prompt text pi before 0.86 hands over', async () => {
+    const { cwd, native, general } = layered()
+    const session = await startedIn(cwd)
+
+    const result = await session.turn(fixedEvent(cwd, native))
+
+    expect(result?.systemPrompt).toBe(assembledPrompt([{ path: general, content: `# My rules\n\n${POINTER(native[1].path)}\n\n${rule('Home only').trim()}` }, native[1]]))
+  })
+
+  it('delivers every copy when turned off', async () => {
+    process.env.PI_CODE_CONTEXT_DEDUP = 'off'
+    const { cwd, native } = layered()
+    const session = await startedIn(cwd)
+    const event = renderingEvent(cwd, native)
+
+    expect(await session.turn(event)).toBeUndefined()
+
+    expect(event.systemPromptOptions.contextFiles).toEqual(native)
+  })
+
+  it('announces every file it loaded, shortened or not', async () => {
+    const { cwd, native } = layered()
+    const session = await startedIn(cwd)
+    await session.turn(renderingEvent(cwd, native))
+
+    expect(session.loads()).toEqual(native.map((file) => expect.objectContaining({ file_path: file.path, load_reason: 'session_start' })))
+  })
+})

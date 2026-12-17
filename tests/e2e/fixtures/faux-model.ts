@@ -17,6 +17,8 @@
  *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
  *             (PLANNED). On the next prompt complete both and say whether the system
  *             prompt carried the todo reminder (FINISHED reminded=yes|no)
+ *   CONTEXT   answer at once with how often each `MARK-<name>` token and each dedup
+ *             pointer occur in the system prompt (CONTEXT a=1 b=3 pointers=2)
  *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
@@ -102,6 +104,7 @@ function orchestrator(context: Context) {
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
   if (first.includes('TODO')) return todoScript(context)
+  if (first.includes('CONTEXT')) return contextScript(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) {
     if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
@@ -148,6 +151,16 @@ function todoScript(context: Context) {
   const finishing = done - TODO_STEPS.length
   if (finishing < TODO_FINISH.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_FINISH[finishing])])
   return fauxAssistantMessage(`FINISHED reminded=${yesNo(systemText(context).includes('The todo list has unfinished items'))}`)
+}
+
+/** CONTEXT: what reached the system prompt, counted, so a test can see repeats go. */
+function contextScript(context: Context) {
+  const system = systemText(context)
+  const counts = new Map<string, number>()
+  for (const [, name] of system.matchAll(/MARK-([\w-]+)/g)) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const marks = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name}=${count}`)
+  const pointers = system.match(/omitted: same (?:text|content)/g)?.length ?? 0
+  return fauxAssistantMessage(`CONTEXT ${[...marks, `pointers=${pointers}`].join(' ')}`)
 }
 
 const ASKING = 'waiting for your answer'
