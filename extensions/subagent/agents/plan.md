@@ -1,6 +1,6 @@
 ---
 name: Plan
-description: Designs implementation plans from context and requirements, read-only
+description: Read-only planner. Use before a non-trivial change: give it the requirements and what you know; it returns a step-by-step plan with the files to touch and the risks.
 tools: read, grep, find, ls
 ---
 

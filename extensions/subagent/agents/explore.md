@@ -1,6 +1,6 @@
 ---
 name: Explore
-description: Fast read-only codebase exploration that returns compressed findings
+description: Read-only codebase search. Use when an answer takes several rounds of searching and reading: where a feature lives, how a flow runs across files. Returns findings with file:line refs.
 tools: read, grep, find, ls
 ---
 

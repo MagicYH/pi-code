@@ -23,10 +23,26 @@ const WIDGET_LINE_CHARS = 100
 
 /** How the orchestrator picks between an existing subagent and a new one. Routing is by
  * what the work is about, not by how busy a subagent is. */
+/** Opens the prompt's subagents section: what delegating buys. When to delegate is in
+ * SUBAGENT_GUIDELINES, which pi puts in the rules beside the other tools' guidelines. */
+export const DELEGATION_INTRO =
+  'The subagent tool hands a task to another agent with its own context window; only its report comes back to you. Delegating keeps long searches and large outputs out of your context and lets independent work run in parallel. Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message.'
+
+/** The subagent tool's promptGuidelines. pi adds them to the rules only while the tool is
+ * active, so a subagent, which has no subagent tool, is not told to delegate. Each names the
+ * tool, since pi lists them without saying which tool they belong to. */
+export const SUBAGENT_GUIDELINES = [
+  'Use subagent with the Explore agent when an answer takes several rounds of searching and reading: where a feature lives, how a flow runs across files, what calls what. Its findings come back compressed, which keeps your context for the work itself.',
+  'Use subagent to run independent pieces of work in parallel: start them in one call with tasks: [...] rather than doing them one after another yourself.',
+  'Use subagent with the Plan agent to design a non-trivial change before editing, and with general-purpose for a self-contained multi-step task you can describe completely.',
+  'Do not use subagent for what one or two reads or searches answer, such as a known file or a specific symbol: do that yourself.',
+  'Write each subagent task to stand alone: the subagent has not seen this conversation, so say what to do, what you already know or ruled out, which files matter, and what to report.',
+  'After starting subagents, keep working on what does not depend on their results; end your turn only when you need a result to go on. A notification brings each result: do not poll subagent status.',
+]
+
 export const ROUTING_GUIDE = [
   'Routing work:',
-  '- Answers, corrections and additions to what a subagent is doing or just did go to that subagent with subagent_message; a running one reads them before its next step.',
-  '- Follow-up work that builds on what a subagent already did (code it read, changes it made) also goes to that subagent; subagent({status: true}) shows what each one worked on.',
+  '- Answers, corrections, and follow-up work that builds on what a subagent did (code it read, changes it made) go to that subagent with subagent_message: it keeps its full history, and a running one reads them before its next step. subagent({status: true}) shows what each one worked on.',
   '- Work unrelated to every existing subagent gets a new subagent, even when one is idle: a fresh, focused context is the point of a subagent.',
 ].join('\n')
 
