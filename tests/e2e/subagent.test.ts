@@ -100,8 +100,9 @@ describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
     const run = await runPi(ws, 'ASK')
 
     expect(run.code, diagnose(run)).toBe(0)
-    // The child had no subagent or question tool, and its prompt carried the NEEDS_INPUT note.
-    expect(run.final, diagnose(run)).toBe('REPORT <<final: painted blue [subagent=no question=no note=yes]>>')
+    // The child had no subagent or question tool, its prompt carried the NEEDS_INPUT note,
+    // and it was given no rules on delegating.
+    expect(run.final, diagnose(run)).toBe('REPORT <<final: painted blue [subagent=no question=no note=yes delegate=no]>>')
     expect(run.toolResults.map((result) => result.tool)).toEqual(['subagent', 'subagent_message'])
     expect(run.toolResults[0].text).toMatch(/^Started subagent sa-[0-9a-f]{8} \(w1, general-purpose\) in the background/)
     expect(run.toolResults[1].text).toMatch(/^Sent to sa-[0-9a-f]{8} \(was idle\)/)
@@ -126,7 +127,7 @@ describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
     const run = await runPi(ws, 'ASK', { PI_CODE_SUBAGENT_IDLE_TTL_MS: '0' })
 
     expect(run.code, diagnose(run)).toBe(0)
-    expect(run.final, diagnose(run)).toBe('REPORT <<final: painted blue [subagent=no question=no note=yes]>>')
+    expect(run.final, diagnose(run)).toBe('REPORT <<final: painted blue [subagent=no question=no note=yes delegate=no]>>')
     // Closed, not idle, when the answer came: it was queued, then the process was rebuilt.
     expect(run.toolResults[1].text).not.toContain('was idle')
     const files = sessionFiles(ws)
@@ -154,8 +155,9 @@ describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
     const run = await runPi(ws, 'ROUTE')
 
     expect(run.code, diagnose(run)).toBe(0)
-    // The orchestrator's system prompt carried the routing rules.
-    expect(run.final, diagnose(run)).toBe('ROUTED guide=yes')
+    // The orchestrator's system prompt carried the routing rules, listed subagent among
+    // its tools and had the rules on when to delegate.
+    expect(run.final, diagnose(run)).toBe('ROUTED guide=yes listed=yes when=yes')
     const launches = run.toolResults.filter((result) => result.tool === 'subagent' && result.text.startsWith('Started'))
     expect(launches.map((result) => /\((\w+), general-purpose\)/.exec(result.text)?.[1])).toEqual(['a', 'b'])
     const a = /Started subagent (sa-[0-9a-f]{8})/.exec(launches[0].text)?.[1]

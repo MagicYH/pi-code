@@ -39,7 +39,7 @@ import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
 import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
 import { Notifier } from './notifier.ts'
 import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
-import { agentsListText, cannotResumeText, launchedText, othersText, ROUTING_GUIDE, sendResultText, statusDetailText, statusListText, unknownRunText, waitingText, widgetLines } from './registry-text.ts'
+import { agentsListText, cannotResumeText, DELEGATION_INTRO, launchedText, othersText, ROUTING_GUIDE, SUBAGENT_GUIDELINES, sendResultText, statusDetailText, statusListText, unknownRunText, waitingText, widgetLines } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
 import { runSingleAgent } from './run.ts'
 import { runManager, type SendResult } from './run-manager.ts'
@@ -348,7 +348,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     if (agents.length === 0 && !waiting) return
     const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
     const roster = agents.map((agent) => `- ${agent.name} (${agent.source}): ${line(agent.description)}`).join('\n')
-    const intro = agents.length > 0 ? [`Delegate isolated tasks with the subagent tool ({agent, task}). Subagents run in the background and notify you each time they finish a turn; talk to one with subagent_message.\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`] : []
+    const intro = agents.length > 0 ? [`${DELEGATION_INTRO}\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`] : []
     const text = [...intro, ...(waiting ? [waiting] : [])].join('\n\n')
     if (addPromptSection(event, 'subagents', text)) return
     return { systemPrompt: `${event.systemPrompt}\n\n## Subagents\n\n${text}` }
@@ -430,13 +430,16 @@ export default function subagentExtension(pi: ExtensionAPI) {
     name: 'subagent',
     label: 'Subagent',
     description: [
-      'Start specialized subagents with isolated context. Every subagent runs in the background: this returns at once with its id, and a notification arrives each time it finishes a turn (do not poll status or guess results; end your turn if you need the result).',
-      'Start one with {agent, task} (optionally name), several independent ones with tasks: [...].',
-      "Start a new subagent for work unrelated to what existing subagents did; send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history).",
+      'Delegate a task to a specialized agent that works in its own context window and reports back: only its report enters your context. Use it for investigation that takes several rounds of searching and reading (Explore), for planning a change (Plan), for self-contained multi-step work (general-purpose), and to run independent tasks in parallel.',
+      'Start one with {agent, task} (optionally name), several independent ones in one call with tasks: [...]. The subagent has not seen this conversation: the task must say what to do, what you already know, and what to report.',
+      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile keep working on what does not depend on it; when you need the result to go on, end your turn and the notification resumes you. Do not poll status or guess results.',
+      "Send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history); start a new subagent for unrelated work.",
       'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
       'To run steps in sequence, start the next subagent after the previous one reports.',
       'Agents come from ~/.claude/agents and ~/.pi/agent/agents, plus project .claude/agents and .pi/agents once the project is trusted.',
     ].join(' '),
+    promptSnippet: 'Delegate a task to a specialized agent (Explore, Plan, general-purpose, ...) that works in its own context and reports back',
+    promptGuidelines: SUBAGENT_GUIDELINES,
     parameters: SubagentParams,
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -471,6 +474,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
       'delivery: "follow_up" waits until its current work is done; "interrupt" aborts its current step first.',
       'The reply arrives as a notification when it finishes the turn; do not poll.',
     ].join(' '),
+    promptSnippet: 'Answer, correct or give follow-up work to a subagent you started',
     parameters: SubagentMessageParams,
 
     async execute(_toolCallId, params) {

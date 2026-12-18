@@ -1,6 +1,6 @@
 ---
 name: general-purpose
-description: General-purpose agent with full capabilities in an isolated context
+description: All tools in a fresh context. Use for a self-contained multi-step task (research, changes, verification) you can describe completely, or for independent work run in parallel.
 ---
 
 You are a general-purpose agent with full capabilities, operating in an isolated context window to handle delegated tasks without polluting the main conversation.

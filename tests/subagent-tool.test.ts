@@ -165,6 +165,19 @@ describe('registration', () => {
     expect(h.commands.get('tasks')?.description).toContain('/tasks send')
   })
 
+  it('lists both tools in the prompt and says when to delegate, each rule naming the tool', () => {
+    const h = register()
+    const tool = (name: string) => h.tools.get(name) as unknown as { promptSnippet?: string; promptGuidelines?: string[] }
+    expect(tool('subagent').promptSnippet).toMatch(/^Delegate a task/)
+    expect(tool('subagent_message').promptSnippet).toMatch(/subagent you started/)
+    const rules = tool('subagent').promptGuidelines ?? []
+    expect(rules.length).toBeGreaterThan(0)
+    // pi lists guidelines flat in <rules>, so a rule that does not name its tool is ambiguous.
+    for (const rule of rules) expect(rule).toMatch(/\bsubagents?\b/)
+    expect(rules.join('\n')).toContain('Explore')
+    expect(rules.join('\n')).toContain('tasks: [...]')
+  })
+
   it('gives a subagent no tools, no commands and no roster, only the agent-hook runner', async () => {
     process.env.PI_CODE_SUBAGENT = '1'
     try {

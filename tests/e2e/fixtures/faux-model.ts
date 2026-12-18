@@ -10,7 +10,8 @@
  *   WIDGET    start QUICK subagent a and LONG subagent b in one call (for the TUI widget)
  *   ROUTE     start QUICK subagent a; on its notice start an unrelated QUICK subagent b;
  *             on b's notice list the subagents with status, then report whether its own
- *             system prompt carried the routing rules
+ *             system prompt carried the routing rules, listed subagent among its tools and
+ *             had the rules on when to delegate
  *   QUEUE     (parent in rpc mode) start a, b and c, which all ask a question, then stay
  *             busy: sleep, answer c unasked, say BUSY DONE. The questions of a and b must
  *             come after that, merged into one notice; answer them, then report
@@ -73,7 +74,7 @@ function child(context: Context) {
     const tools = toolNames(context)
     const system = systemText(context)
     const color = /ANSWER: (\w+)/.exec(text)?.[1]
-    return fauxAssistantMessage(`final: painted ${color} [subagent=${yesNo(tools.has('subagent'))} question=${yesNo(tools.has('question'))} note=${yesNo(system.includes('NEEDS_INPUT'))}]`)
+    return fauxAssistantMessage(`final: painted ${color} [subagent=${yesNo(tools.has('subagent'))} question=${yesNo(tools.has('question'))} note=${yesNo(system.includes('NEEDS_INPUT'))} delegate=${yesNo(system.includes('Use subagent'))}]`)
   }
   if (text.includes('CONTEXT')) return fauxAssistantMessage(`final: ${contextCounts('CONTEXT', systemText(context))}`)
   if (text.includes('QUICK')) {
@@ -128,7 +129,13 @@ function route(context: Context) {
   const last = messages.at(-1)
   const text = textOf(last)
   if (last?.role === 'toolResult') {
-    if (text.startsWith('ID')) return fauxAssistantMessage(`ROUTED guide=${yesNo(systemText(context).includes('Routing work:'))}`)
+    if (text.startsWith('ID')) {
+      const system = systemText(context)
+      const section = (name: string): string => system.split(`<${name}>`)[1]?.split(`</${name}>`)[0] ?? ''
+      const listed = section('tools').includes('\n- subagent: ')
+      const when = section('rules').includes('Use subagent with the Explore agent')
+      return fauxAssistantMessage(`ROUTED guide=${yesNo(system.includes('Routing work:'))} listed=${yesNo(listed)} when=${yesNo(when)}`)
+    }
     return fauxAssistantMessage('waiting for the subagent')
   }
   const notices = messages.filter((message) => textOf(message).includes('<subagent-notification>')).length

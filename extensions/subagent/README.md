@@ -141,9 +141,9 @@ Project agents override user agents with the same name when both scopes are in p
 
 | Agent | Purpose | Tools |
 |-------|---------|-------|
-| `Explore` | Fast read-only codebase exploration | read, grep, find, ls |
-| `Plan` | Read-only implementation planning | read, grep, find, ls |
-| `general-purpose` | Full capabilities, isolated context | (all default) |
+| `Explore` | Read-only search for answers that take several rounds of searching and reading | read, grep, find, ls |
+| `Plan` | Read-only plan for a non-trivial change: steps, files, risks | read, grep, find, ls |
+| `general-purpose` | Self-contained multi-step work, or independent work in parallel | (all default) |
 
 No model is pinned: each runs on the session's default model.
 
