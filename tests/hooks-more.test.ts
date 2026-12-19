@@ -12,6 +12,7 @@ import hooksExtension, { type HookRunner, interpretHookResult, isBackgroundHook,
 import { setAgentRunner } from '../extensions/internal/agent-run.ts'
 import { setBackgroundAgentCounter } from '../extensions/internal/background-agents.ts'
 import { setCliSettingsReader } from '../extensions/internal/cli-settings.ts'
+import { setIdleCompactionActive } from '../extensions/internal/idle-compaction-state.ts'
 import { setManagedSettingsPath } from '../extensions/internal/managed-settings.ts'
 import { setMcpToolCaller } from '../extensions/internal/mcp-call.ts'
 import { setCompleteBackend } from '../extensions/internal/model-complete.ts'
@@ -2072,6 +2073,35 @@ describe('hooks extension notify-style events', () => {
     const ext = await withHooks({ PostCompact: [{ matcher: 'manual', hooks: [{ command: 'pc-post' }] }] })
     await ext.compacted('overflow')
     expect(commandsRun()).toEqual([])
+  })
+
+  it('reports an idle compaction to PreCompact and PostCompact as auto, not as a typed /compact', async () => {
+    // pi runs an idle compaction through its manual path, so the event says `manual`.
+    const ext = await withHooks({
+      PreCompact: [
+        { matcher: 'manual', hooks: [{ command: 'typed' }] },
+        { matcher: 'auto', hooks: [{ command: 'pc' }] },
+      ],
+      PostCompact: [{ matcher: 'idle', hooks: [{ command: 'pc-post' }] }],
+    })
+    setIdleCompactionActive(true)
+    try {
+      await ext.beforeCompact('manual', 'ignored')
+      await ext.compacted('manual')
+    } finally {
+      setIdleCompactionActive(false)
+    }
+    expect(commandsRun()).toEqual(['pc', 'pc-post'])
+    expect(JSON.parse(recordFor('pc').stdin)).toEqual({ ...COMMON, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: '' })
+    expect(JSON.parse(recordFor('pc-post').stdin)).toEqual({ ...COMMON, hook_event_name: 'PostCompact', trigger: 'auto' })
+  })
+
+  it('keeps a /compact typed after an idle compaction manual', async () => {
+    const ext = await withHooks({ PreCompact: [{ matcher: 'manual', hooks: [{ command: 'typed' }] }] })
+    setIdleCompactionActive(true)
+    setIdleCompactionActive(false)
+    await ext.beforeCompact('manual', 'keep the plan')
+    expect(JSON.parse(recordFor('typed').stdin)).toEqual({ ...COMMON, hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: 'keep the plan' })
   })
 
   it("runs SessionEnd hooks with the Claude spelling of pi's shutdown reason", async () => {
