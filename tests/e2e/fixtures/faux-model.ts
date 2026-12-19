@@ -24,6 +24,12 @@
  *             own system prompt, then report its answer
  *   ATTACH    read sub/notes.txt, then count the marks and pointers the read's result
  *             carries, which is where memory attached on a file touch lands (ATTACH a=1 pointers=2)
+ *   IDLE      answer `IDLE READY <n>` (n counts the IDLE prompts so far) with a few thousand
+ *             characters of filler, so the context has something to compact
+ *
+ * pi's compaction summary request (its summarization system prompt) is answered with
+ * `IDLE SUMMARY`; when the conversation holds `SLOWSUM` the answer takes eight seconds,
+ * so a test can act while the compaction runs.
  *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
@@ -113,6 +119,7 @@ function orchestrator(context: Context) {
   if (first.includes('TODO')) return todoScript(context)
   if (first.includes('CONTEXT')) return contextScript(context)
   if (first.includes('ATTACH')) return attachScript(context)
+  if (first.includes('IDLE')) return idleScript(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) {
     if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
@@ -216,10 +223,27 @@ function queue(context: Context) {
   return fauxAssistantMessage(finals.length === 3 ? `REPORT <<${finals.join(' | ')}>>` : `noted ${finals.length}`)
 }
 
+/** IDLE: a long answer, numbered by how many IDLE prompts the user has sent. */
+function idleScript(context: Context) {
+  const prompts = context.messages.filter((message) => message.role === 'user' && textOf(message).includes('IDLE')).length
+  return fauxAssistantMessage(`IDLE READY ${prompts}\n${'filler text for the context. '.repeat(150)}`)
+}
+
+/** pi's compaction (and turn-prefix) summary requests carry its summarization system prompt. */
+const isSummaryRequest = (context: Context & { systemPrompt?: string }): boolean => `${context.systemPrompt ?? ''}\n${systemText(context)}`.includes('context summarization assistant')
+
+async function summary(context: Context) {
+  if (context.messages.some((message) => textOf(message).includes('SLOWSUM'))) await new Promise((resolve) => setTimeout(resolve, 8000))
+  return fauxAssistantMessage('IDLE SUMMARY')
+}
+
 export default function (pi: { registerProvider: (provider: unknown) => void }) {
   const isChild = process.env.PI_CODE_SUBAGENT === '1'
   const faux = fauxProvider({ provider: 'faux', models: [{ id: 'faux-1', contextWindow: 100_000, maxTokens: 1000 }], tokensPerSecond: 10_000 })
-  const step = (context: unknown) => (isChild ? child(context as Context) : orchestrator(context as Context))
+  const step = (context: unknown) => {
+    if (isSummaryRequest(context as Context)) return summary(context as Context)
+    return isChild ? child(context as Context) : orchestrator(context as Context)
+  }
   faux.setResponses(Array.from({ length: 200 }, () => step))
   pi.registerProvider(faux.provider)
 }

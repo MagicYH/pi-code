@@ -5,35 +5,8 @@
  * (TODO script). Each test runs its own tmux server, so it never touches the developer's
  * tmux sessions.
  */
-import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, leftovers, PI_CLI, piEnv, settle, type Workspace, workspace } from './helpers.ts'
-
-function hasTmux(): boolean {
-  try {
-    execFileSync('tmux', ['-V'], { stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
-}
-
-let socketCount = 0
-
-/** Interactive pi in a tmux server of its own, started with the workspace env so pi inherits it. */
-function startTui(ws: Workspace) {
-  const socket = `pi-code-e2e-${process.pid}-${socketCount++}`
-  const tmux = (...args: string[]): string => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8', env: piEnv(ws) })
-  const screen = (): string => tmux('capture-pane', '-p')
-  const shows =
-    (...texts: string[]): (() => boolean) =>
-    () => {
-      const now = screen()
-      return texts.every((text) => now.includes(text))
-    }
-  tmux('new-session', '-d', '-x', '140', '-y', '45', '-c', ws.project, process.execPath, PI_CLI, '--model', 'faux/faux-1')
-  return { tmux, screen, shows }
-}
+import { E2E_SUPPORTED, hasTmux, leftovers, settle, startTui, workspace } from './helpers.ts'
 
 describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget in the real TUI', () => {
   it('lists each subagent with its work, active first, and clears once all are stopped', { timeout: 90_000 }, async () => {

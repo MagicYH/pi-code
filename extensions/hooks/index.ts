@@ -100,6 +100,7 @@ import { createLocalBashOperations, type ExtensionAPI, type ExtensionContext, Se
 import { runningBackgroundAgents } from '../internal/background-agents.ts'
 import { claudeEffortLevel } from '../internal/effort.ts'
 import { hasHumanUI } from '../internal/human-ui.ts'
+import { idleCompactionActive } from '../internal/idle-compaction-state.ts'
 import { INSTRUCTIONS_CHANNEL, isInstructionLoadEvent } from '../internal/instruction-events.ts'
 import { readManagedSettings } from '../internal/managed-settings.ts'
 import { isMcpToolAliases, MCP_TOOLS_CHANNEL } from '../internal/mcp-alias.ts'
@@ -161,8 +162,16 @@ async function runNotifyHooks(commands: HookCommand[], payload: unknown, runner:
  * offered both spellings so existing configs keep firing either way, and the payload
  * reports the Claude value, which is what a Claude-written hook script parses. */
 const SESSION_START_SOURCE: Record<string, string> = { startup: 'startup', new: 'clear', resume: 'resume', fork: 'fork' }
-const PRECOMPACT_TRIGGER: Record<string, string> = { manual: 'manual', threshold: 'auto', overflow: 'auto' }
+// `idle` is pi-code's own: an idle compaction runs through pi's manual path, and Claude
+// knows no idle trigger, so it is reported as automatic (see compactReason).
+const PRECOMPACT_TRIGGER: Record<string, string> = { manual: 'manual', threshold: 'auto', overflow: 'auto', idle: 'auto' }
 const SESSION_END_REASON: Record<string, string> = { quit: 'prompt_input_exit', new: 'clear', resume: 'resume', reload: 'other', fork: 'other' }
+
+/** pi's compaction reason, or `idle` when the idle-compaction extension started it: pi
+ * offers extensions only its manual path, so pi says `manual` either way. */
+function compactReason(reason: string): string {
+  return reason === 'manual' && idleCompactionActive() ? 'idle' : reason
+}
 
 /** The raw pi value plus its Claude spelling, deduplicated, for matcher candidates. */
 function claudeSpelling(map: Record<string, string>, raw: string): { names: string[]; value: string } {
@@ -896,10 +905,10 @@ export default function hooksExtension(pi: ExtensionAPI) {
   })
 
   pi.on('session_before_compact', async (event, ctx) => {
-    const trigger = claudeSpelling(PRECOMPACT_TRIGGER, event.reason)
+    const trigger = claudeSpelling(PRECOMPACT_TRIGGER, compactReason(event.reason))
     // Claude's custom_instructions: the /compact arguments on a manual run, empty
     // on an automatic one; pi carries them on the event directly.
-    const payload = { hook_event_name: 'PreCompact', trigger: trigger.value, custom_instructions: event.customInstructions ?? '' }
+    const payload = { hook_event_name: 'PreCompact', trigger: trigger.value, custom_instructions: trigger.value === 'auto' ? '' : (event.customInstructions ?? '') }
     // Filtered here the way runNotifyHooks filters, so `results[index]` and
     // `commands[index]` name the same hook: indexing the unfiltered list named the
     // wrong command in the notice whenever an `if`-carrying hook preceded the blocker.
@@ -920,7 +929,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
   })
 
   pi.on('session_compact', async (event, ctx) => {
-    const trigger = claudeSpelling(PRECOMPACT_TRIGGER, event.reason)
+    const trigger = claudeSpelling(PRECOMPACT_TRIGGER, compactReason(event.reason))
     // Claude's compact_summary: the summary that replaced the compacted history.
     const summary = (event as { compactionEntry?: { summary?: unknown } }).compactionEntry?.summary
     const payload = { hook_event_name: 'PostCompact', trigger: trigger.value, ...(typeof summary === 'string' ? { compact_summary: summary } : {}) }
