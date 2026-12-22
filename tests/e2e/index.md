@@ -20,11 +20,12 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 
 | File | What it is |
 |---|---|
-| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH` |
+| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own) |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) |
+| [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
 ## Cases
@@ -51,6 +52,18 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 |---|---|---|
 | lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given, an idle one its `SUMMARY`. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
 | reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+
+### `idle-compaction.test.ts` (real TUI via tmux)
+
+Settings: `PI_CODE_IDLE_COMPACTION_MINUTES` of 3 or 6 seconds, `PI_CODE_IDLE_COMPACTION_MIN_PERCENT=1`, pi's `compaction.keepRecentTokens` at 10, and a user `PreCompact` hook matching `auto` that logs its payload.
+
+| Case | Script | Checks |
+|---|---|---|
+| compacts once the session has been idle, reports it to PreCompact as auto, and only once | `IDLE` | After the answer, `Compacted while idle (` appears and the session file holds one `compaction` entry. The hook got `trigger: "auto"` and empty `custom_instructions`. Ten more idle seconds add no second compaction. No leftover processes. |
+| does not compact while the user is typing, and does once they stop | `IDLE` | A key every second for 12 s (twice the idle time) leaves no `compaction` entry; once typing stops, the notice appears and there is one. No leftover processes. |
+| does not compact when the context is below the minimum | `IDLE` with `PI_CODE_IDLE_COMPACTION_MIN_PERCENT=100` | No `compaction` entry and no notice after ten idle seconds. No leftover processes. |
+| does not compact when it is turned off | `IDLE` with `PI_CODE_IDLE_COMPACTION=off` | The same. No leftover processes. |
+| runs a prompt sent during the compaction once the compaction ends | `IDLE SLOWSUM` (the summary takes 8 s) | A prompt sent while `Compacting context...` shows is queued: its answer lands after the `compaction` entry, and both prompts are answered. No leftover processes. |
 
 ### `context-dedup.test.ts` (headless, and the TUI through tmux)
 

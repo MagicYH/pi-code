@@ -38,11 +38,9 @@
 
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as path from 'node:path'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
+import { piCodeSetting, piSettingsFile } from './pi-code-settings.ts'
 import { sharedSlot } from './shared-slot.ts'
 import { type Fence, fenceMarker, stepFence } from './strip-comments.ts'
-import { isRecord } from './values.ts'
 
 export type DedupMode = 'off' | 'file' | 'section'
 
@@ -65,19 +63,6 @@ export interface DedupOptions {
   /** The file's real path, for spotting one file loaded under two names. */
   realpath?: (file: string) => string
 }
-
-/** `piCode.<key>` from pi's settings.json, or undefined. */
-function piCodeSetting(key: string, settingsFile: string): unknown {
-  try {
-    const raw = fs.readFileSync(settingsFile, 'utf-8')
-    const parsed: unknown = JSON.parse(raw.startsWith('\uFEFF') ? raw.slice(1) : raw)
-    return isRecord(parsed) && isRecord(parsed.piCode) ? parsed.piCode[key] : undefined
-  } catch {
-    return undefined // no settings file, or not JSON
-  }
-}
-
-const piSettingsFile = (): string => path.join(getAgentDir(), 'settings.json')
 
 /** `PI_CODE_CONTEXT_DEDUP`, else `piCode.contextDedup` in pi's settings.json, else `section`. */
 export function contextDedupMode(env: Record<string, string | undefined> = process.env, settingsFile: string = piSettingsFile()): DedupMode {
