@@ -13,3 +13,7 @@ When a change alters behavior that crosses a process boundary or depends on real
 Skip this only when it truly cannot be done, for example when the tests need a host or tool the environment cannot reach. In that case say so plainly when reporting, and in the commit message or PR body: name the test that did not run and why. Never present unit tests as end-to-end coverage.
 
 `scripts/e2e.sh` and `scripts/e2e-full.sh` drive the real pi TUI against a working model. They are optional unless the change needs a real model.
+
+## Version numbers
+
+A release bumps only the third number, the patch version (2.2.0 to 2.2.1), even for a new feature. Raise the minor or major version only when the user explicitly asks for it. A release changes the version in `package.json` and `package-lock.json` (`npm version <x.y.z> --no-git-tag-version`) in a commit of its own titled `Release <x.y.z>`.

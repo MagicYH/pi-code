@@ -216,16 +216,27 @@ export function othersText(runs: ReadonlyArray<Run>): string {
   return lines.join('\n')
 }
 
+/** How the widget is shown. `clickable`: a click on the widget reaches it (fullscreen
+ * TUI), so its hints offer one. `shortcut`: the key that toggles it, named in its hints.
+ * `expanded`: list up to `expandedMax` runs (default all) instead of `max`. */
+export interface WidgetView {
+  clickable?: boolean
+  shortcut?: string
+  expanded?: boolean
+  expandedMax?: number
+}
+
 /** The TUI widget: a header with counts, then up to `max` runs, active first. A running
  * run shows the work it was last given, any other its latest result. */
-export function widgetLines(runs: ReadonlyArray<Run>, max: number): string[] {
+export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetView = {}): string[] {
   const needs = runs.filter((run) => visibleState(run.state) === 'idle' && run.last?.needsInput).length
   const cost = runs.reduce((sum, run) => sum + run.usage.cost, 0)
   // The header counts what is alive; stopped and failed runs only take a line if there is room.
   const alive = runs.filter((run) => RANK[visibleState(run.state)] < 2)
   const header = [stateSummary(alive).replaceAll(', ', ' · '), ...(needs > 0 ? [`${needs} needs input`] : []), formatCost(cost)]
   const ordered = byActivity(runs)
-  const lines = ordered.slice(0, max).map((run) => {
+  const expanded = view.expanded === true && ordered.length > max
+  const lines = ordered.slice(0, expanded ? Math.max(max, view.expandedMax ?? ordered.length) : max).map((run) => {
     const state = visibleState(run.state)
     const needsInput = state === 'idle' && run.last?.needsInput !== undefined
     const work = latestEntry(run, (entry) => entry.kind !== 'result')
@@ -233,7 +244,11 @@ export function widgetLines(runs: ReadonlyArray<Run>, max: number): string[] {
     const text = `${run.name ?? run.id} (${run.agent}) ${needsInput ? 'needs input' : state}${shown ? ` — ${shown}` : ''}`
     return `  ${WIDGET_MARK[needsInput ? 'needs' : state]} ${oneLine(text, WIDGET_LINE_CHARS)}`
   })
-  if (ordered.length > max) lines.push(`  … ${ordered.length - max} more (/tasks)`)
+  const hidden = ordered.length - lines.length
+  // How to toggle: the shortcut beside a click, where a click reaches the widget.
+  const how = [view.shortcut, view.clickable ? 'click' : undefined].filter(Boolean).join(' or ')
+  if (expanded) lines.push(hidden > 0 ? `  … ${hidden} more (/tasks) · ${how} to show fewer` : `  ▴ show fewer (${how})`)
+  else if (hidden > 0) lines.push(`  … ${hidden} more (${how ? `${how} to show all` : '/tasks'})`)
   return [`subagents: ${header.join(' · ')}`, ...lines]
 }
 

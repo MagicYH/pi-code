@@ -22,7 +22,7 @@
  */
 import * as os from 'node:os'
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
-import { Text } from '@earendil-works/pi-tui'
+import { Key, Text } from '@earendil-works/pi-tui'
 import { setAgentRunner } from '../internal/agent-run.ts'
 import { setBackgroundAgentCounter } from '../internal/background-agents.ts'
 import { allShells, shellsStatusText } from '../internal/background-shells.ts'
@@ -45,6 +45,7 @@ import { runSingleAgent } from './run.ts'
 import { runManager, type SendResult } from './run-manager.ts'
 import { type Run, type Delivery as RunDelivery, visibleState } from './run-types.ts'
 import { pruneSubagentSessions, retentionDays, subagentSessionRoot } from './session-store.ts'
+import { subagentWidget } from './widget.ts'
 
 export { AGENT_HOOK_SYSTEM, agentMemoryDir, agentMemorySection, buildHookAgent, setKnownMcpAliases, withMemoryTools } from './child.ts'
 export { projectAgentGate } from './modes.ts'
@@ -59,6 +60,8 @@ const PRINT_WAIT_MS = 10 * 60 * 1000
 const WIDGET_THROTTLE_MS = 500
 /** Subagents the TUI widget lists under its header, active first. */
 const WIDGET_MAX_RUNS = 5
+/** Lists every subagent in the TUI widget, or only the first few again. */
+const WIDGET_SHORTCUT = Key.ctrlAlt('s')
 
 /** The notifier outlives an extension instance (/reload, a session switch), like the runs. */
 const notifierSlot = sharedSlot<Notifier>('subagent-notifier')
@@ -217,6 +220,8 @@ export default function subagentExtension(pi: ExtensionAPI) {
   // question waits in the notifier until it settles (see Notifier.release).
   let parentBusy = false
   let widgetOff: (() => void) | undefined
+  /** Show every run in the widget, or only the first few; false when none are folded away. */
+  let toggleWidget: (() => boolean) | undefined
 
   manager.setDeps({
     startHooks: runSubagentStartHooks,
@@ -268,16 +273,27 @@ export default function subagentExtension(pi: ExtensionAPI) {
   const showWidget = (ctx: ExtensionContext): void => {
     if (ctx.mode !== 'tui') return
     let timer: NodeJS.Timeout | undefined
+    // A click on the widget or the shortcut lists every run, another goes back to the first few.
+    let expanded = false
+    const toggle = (): boolean => {
+      if (ownRuns().length <= WIDGET_MAX_RUNS) return false
+      expanded = !expanded
+      render()
+      return true
+    }
+    toggleWidget = toggle
     const render = (): void => {
       timer = undefined
       const runs = ownRuns()
       const active = runs.filter((run) => ['running', 'queued', 'idle', 'stopping'].includes(visibleState(run.state)))
+      // Start collapsed again once nothing is folded away, or the widget goes.
+      if (active.length === 0 || runs.length <= WIDGET_MAX_RUNS) expanded = false
       try {
         if (active.length === 0) {
           ctx.ui.setWidget('subagents', undefined)
           return
         }
-        ctx.ui.setWidget('subagents', widgetLines(runs, WIDGET_MAX_RUNS))
+        ctx.ui.setWidget('subagents', (tui) => subagentWidget(tui, (view) => widgetLines(runs, WIDGET_MAX_RUNS, { ...view, expanded, shortcut: WIDGET_SHORTCUT }), toggle, WIDGET_MAX_RUNS))
       } catch {
         // the session was replaced between the change and this refresh
       }
@@ -287,6 +303,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     })
     widgetOff = () => {
       off()
+      if (toggleWidget === toggle) toggleWidget = undefined
       if (timer !== undefined) clearTimeout(timer)
     }
     render()
@@ -489,6 +506,13 @@ export default function subagentExtension(pi: ExtensionAPI) {
     renderResult(result) {
       const text = result.content[0]
       return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
+    },
+  })
+
+  pi.registerShortcut(WIDGET_SHORTCUT, {
+    description: 'Show every subagent in the subagents widget, or only the first few',
+    handler: () => {
+      toggleWidget?.()
     },
   })
 

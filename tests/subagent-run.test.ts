@@ -128,6 +128,7 @@ const registerExtension = (): void => {
   subagentExtension({
     registerTool: () => {},
     registerCommand: () => {},
+    registerShortcut: () => {},
     sendMessage: vi.fn(),
     events: {
       emit: (channel: string, data: unknown) => emittedEvents.push({ channel, data }),

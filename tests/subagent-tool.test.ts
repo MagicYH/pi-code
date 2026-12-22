@@ -50,6 +50,7 @@ interface Harness {
   handlers: Map<string, Handler>
   sent: Array<{ message: { customType: string; content: string }; options: Record<string, unknown> }>
   emitted: Array<{ channel: string; data: Record<string, unknown> }>
+  shortcuts: Map<string, (ctx: unknown) => void>
 }
 
 const agentConfig = (over: Record<string, unknown> = {}) => ({ name: 'scout', description: 'a scout', systemPrompt: '', source: 'user', filePath: '/agents/scout.md', ...over })
@@ -66,10 +67,11 @@ let sid = 'parent-0'
 let sessionCount = 0
 
 function register(): Harness {
-  const h: Harness = { tools: new Map(), commands: new Map(), handlers: new Map(), sent: [], emitted: [] }
+  const h: Harness = { tools: new Map(), commands: new Map(), handlers: new Map(), sent: [], emitted: [], shortcuts: new Map() }
   subagentExtension({
     registerTool: (tool: { name: string; execute: Execute }) => h.tools.set(tool.name, tool),
     registerCommand: (name: string, options: Command) => h.commands.set(name, options),
+    registerShortcut: (key: string, options: { handler: (ctx: unknown) => void }) => h.shortcuts.set(key, options.handler),
     sendMessage: (message: Harness['sent'][number]['message'], options: Record<string, unknown>) => h.sent.push({ message, options }),
     events: {
       emit: (channel: string, data: Record<string, unknown>) => h.emitted.push({ channel, data }),
@@ -679,9 +681,11 @@ describe('widget', () => {
     const ctx = await start(h, { mode: 'tui' })
     expect(ctx.ui.setWidget).toHaveBeenLastCalledWith('subagents', undefined)
 
+    // The widget is a component; render it as pi would, without the one-column padding.
+    const shown = (widget: unknown): string[] => (typeof widget === 'function' ? widget({ terminal: { rows: 40 } }, {}).render(300) : []).map((line: string) => line.slice(1).trimEnd())
     const run = runOf(await call(h, { agent: 'scout', task: '[[needs:which db?]]' }, ctx))
-    await waitFor(() => ctx.ui.setWidget.mock.calls.some(([, lines]) => Array.isArray(lines) && String(lines[0]).includes('1 needs input')))
-    expect(ctx.ui.setWidget).toHaveBeenLastCalledWith('subagents', [expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/), expect.stringMatching(new RegExp(`^  \\? ${run.id} \\(scout\\) needs input — done: Task: \\[\\[needs:which db\\?\\]\\].* — asks: which db\\?$`))])
+    await waitFor(() => ctx.ui.setWidget.mock.calls.some(([, widget]) => String(shown(widget)[0]).includes('1 needs input')))
+    expect(shown(ctx.ui.setWidget.mock.lastCall?.[1])).toEqual([expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/), expect.stringMatching(new RegExp(`^  \\? ${run.id} \\(scout\\) needs input — done: Task: \\[\\[needs:which db\\?\\]\\].* — asks: which db\\?$`))])
 
     await call(h, { cancel: run.id }, ctx)
     await waitFor(() => ctx.ui.setWidget.mock.lastCall?.[1] === undefined)
@@ -693,6 +697,43 @@ describe('widget', () => {
     await call(h, { agent: 'scout', task: 'again' }, ctx)
     await waitFor(() => notifications(h).length >= 2)
     await h.handlers.get('session_shutdown')?.({ reason: 'reload' }, ctx)
+  })
+
+  it('lists every run on ctrl+alt+s once more than five are active, and folds them again', async () => {
+    const h = register()
+    const ctx = await start(h, { mode: 'tui' })
+    const shown = (): string[] => {
+      const widget = ctx.ui.setWidget.mock.lastCall?.[1]
+      return typeof widget === 'function'
+        ? widget({ terminal: { rows: 40 } }, {})
+            .render(300)
+            .map((line: string) => line.slice(1).trimEnd())
+        : []
+    }
+    const press = (): void => h.shortcuts.get('ctrl+alt+s')?.(ctx)
+
+    // Five runs fold nothing away: the shortcut does nothing.
+    await call(h, { tasks: [1, 2, 3, 4, 5].map((n) => ({ agent: 'scout', task: `t${n}` })) }, ctx)
+    await waitFor(() => shown()[0]?.includes('5 idle'))
+    press()
+    expect(shown()).toHaveLength(6)
+
+    await call(h, { tasks: [6, 7].map((n) => ({ agent: 'scout', task: `t${n}` })) }, ctx)
+    await waitFor(() => shown()[0]?.includes('7 idle'))
+    expect(shown()).toHaveLength(7)
+    // Not fullscreen (a plain stand-in for the TUI): the shortcut alone.
+    expect(shown().at(-1)).toBe('  … 2 more (ctrl+alt+s to show all)')
+    press()
+    expect(shown()).toHaveLength(9)
+    expect(shown().at(-1)).toBe('  ▴ show fewer (ctrl+alt+s)')
+    press()
+    expect(shown().at(-1)).toBe('  … 2 more (ctrl+alt+s to show all)')
+
+    await call(h, { cancel: 'all' }, ctx)
+    await waitFor(() => ctx.ui.setWidget.mock.lastCall?.[1] === undefined)
+    await h.handlers.get('session_shutdown')?.({ reason: 'reload' }, ctx)
+    // Shut down: the shortcut no longer reaches the old widget.
+    expect(press).not.toThrow()
   })
 })
 

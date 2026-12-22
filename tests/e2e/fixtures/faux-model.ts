@@ -8,6 +8,8 @@
  *   PARALLEL  start two QUICK subagents in one call, then report what they said
  *   CANCEL    start a LONG subagent, wait a moment, cancel it, then say so
  *   WIDGET    start QUICK subagent a and LONG subagent b in one call (for the TUI widget)
+ *   MANY      start LONG subagent b and QUICK subagents c1 to c6 in one call, seven in all,
+ *             more than the TUI widget lists before folding the rest away
  *   ROUTE     start QUICK subagent a; on its notice start an unrelated QUICK subagent b;
  *             on b's notice list the subagents with status, then report whether its own
  *             system prompt carried the routing rules, listed subagent among its tools and
@@ -97,6 +99,7 @@ const quick = (what: string, name: string): ToolArgs => ({ agent: 'general-purpo
 const FIRST_CALL: Array<[string, ToolArgs]> = [
   ['PARALLEL', { tasks: [quick('one', 'a'), quick('two', 'b')] }],
   ['WIDGET', { tasks: [quick('one', 'a'), { agent: 'general-purpose', task: 'LONG job', name: 'b' }] }],
+  ['MANY', { tasks: [{ agent: 'general-purpose', task: 'LONG job', name: 'b' }, ...[1, 2, 3, 4, 5, 6].map((n) => quick(`c${n}`, `c${n}`))] }],
   ['CANCEL', { agent: 'general-purpose', task: 'LONG job', name: 'w1' }],
   ['SUBCTX', { agent: 'general-purpose', task: 'CONTEXT please', name: 'c1' }],
 ]
