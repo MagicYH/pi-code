@@ -29,6 +29,7 @@ const getTool = (name: string): ToolShape => {
       if (t.name === name) tool = t
     },
     registerCommand: () => {},
+    registerShortcut: () => {},
     on: () => {},
     events: { on: () => () => {}, emit: () => {} },
   } as never)

@@ -1,3 +1,4 @@
+import type { TUI } from '@earendil-works/pi-tui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { countDescendants, hasDescendants } from '../extensions/subagent/descendants.ts'
 import { BATCH_MAX_MS, BATCH_WINDOW_MS, isQuestion, Notifier } from '../extensions/subagent/notifier.ts'
@@ -5,6 +6,7 @@ import { byActivity, cannotResumeText, formatDuration, launchedText, notificatio
 import { foldEvent, needsInputOf, oneLine, pushWork, summaryOf } from '../extensions/subagent/run-events.ts'
 import type { Notice } from '../extensions/subagent/run-manager.ts'
 import { emptyUsage, type LastResult, type Run, visibleState, type WorkEntry } from '../extensions/subagent/run-types.ts'
+import { expandedMax, subagentWidget } from '../extensions/subagent/widget.ts'
 
 function makeRun(over: Partial<Run> = {}): Run {
   return {
@@ -243,6 +245,55 @@ describe('work record and routing', () => {
     ])
     expect(widgetLines([runs[0], runs[6]], 5).slice(1)).toEqual(['  ✗ sa-x (Explore) failed — find the auth code', '  ■ sa-stop (Explore) stopped — find the auth code'])
     expect(widgetLines([makeRun({ state: 'running', log: [{ at: 0, kind: 'task', text: 'w'.repeat(200) }] })], 5)[1]).toHaveLength(104)
+  })
+
+  it('offers a click on the fold where clicks reach the widget, and lists every run once expanded', () => {
+    const runs = Array.from({ length: 7 }, (_, index) => makeRun({ id: `sa-${index}`, state: 'idle', lastActiveAt: 10 - index, log: [] }))
+    const view = { clickable: true, shortcut: 'ctrl+alt+s' }
+    expect(widgetLines(runs, 5, view).at(-1)).toBe('  … 2 more (ctrl+alt+s or click to show all)')
+    // Without a click (regular mode) the shortcut alone; with neither, /tasks.
+    expect(widgetLines(runs, 5, { shortcut: 'ctrl+alt+s' }).at(-1)).toBe('  … 2 more (ctrl+alt+s to show all)')
+    const all = widgetLines(runs, 5, { ...view, expanded: true })
+    expect(all.slice(1, -1).map((line) => line.trim())).toEqual(runs.map((run) => `○ ${run.id} (Explore) idle`))
+    expect(all.at(-1)).toBe('  ▴ show fewer (ctrl+alt+s or click)')
+    expect(widgetLines(runs, 5, { shortcut: 'ctrl+alt+s', expanded: true }).at(-1)).toBe('  ▴ show fewer (ctrl+alt+s)')
+    // Capped below every run: the rest still points at /tasks.
+    expect(widgetLines(runs, 5, { ...view, expanded: true, expandedMax: 6 }).slice(-2)).toEqual(['  ○ sa-5 (Explore) idle', '  … 1 more (/tasks) · ctrl+alt+s or click to show fewer'])
+    // Never fewer than collapsed.
+    expect(widgetLines(runs, 5, { expanded: true, expandedMax: 2 })).toHaveLength(7)
+    // Nothing folded away: no fold line and nothing to show fewer of.
+    expect(widgetLines(runs.slice(0, 5), 5, { ...view, expanded: true })).toHaveLength(6)
+  })
+
+  it('the widget component toggles on a left click and passes clicks on when there is nothing to toggle', () => {
+    const tui = { terminal: { rows: 40 } } as unknown as TUI
+    let expanded = false
+    const toggle = (enabled: boolean) => () => {
+      if (!enabled) return false
+      expanded = !expanded
+      return true
+    }
+    const views: unknown[] = []
+    const widget = subagentWidget(
+      tui,
+      (view) => {
+        views.push(view)
+        return ['subagents: 1 idle', '  ○ a']
+      },
+      toggle(true),
+      5,
+    )
+    expect(widget.render(30)).toEqual([` subagents: 1 idle${' '.repeat(12)}`, `   ○ a${' '.repeat(24)}`])
+    // A plain object is not pi's fullscreen renderer: no click is offered.
+    expect(views).toEqual([{ clickable: false, expandedMax: 18 }])
+    const event = { type: 'click', button: 'left', x: 0, y: 0, screenX: 0, screenY: 0, width: 30, height: 2, shift: false, alt: false, ctrl: false } as const
+    expect(widget.handleMouse?.({ ...event, type: 'press' })).toBeUndefined()
+    expect(widget.handleMouse?.({ ...event, button: 'right' })).toBeUndefined()
+    expect(widget.handleMouse?.(event)).toEqual({ handled: true })
+    expect(expanded).toBe(true)
+    expect(subagentWidget(tui, () => [], toggle(false), 5).handleMouse?.(event)).toBeUndefined()
+    expect(expanded).toBe(true)
+    expect(expandedMax(10, 5)).toBe(5)
   })
 
   it('points launches and notices at routing by topic', () => {
