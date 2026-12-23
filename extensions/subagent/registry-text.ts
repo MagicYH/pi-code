@@ -325,7 +325,7 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
 /** What the subagent tool answers when it starts or queues a run. */
 export function launchedText(run: Run, maxLive: number): string {
   if (run.state === 'queued') return `Queued subagent ${short(run)}: ${maxLive}/${maxLive} subagents are running. It starts automatically when a slot frees; you will be notified when it finishes a turn.`
-  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result, poll for it, or do this work yourself meanwhile: do other work or end your turn. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
+  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result, poll for it, or do this work yourself meanwhile. With nothing else to do, tell the user in one sentence what you are waiting for and end your turn: that is how you wait, and you continue by yourself when the result arrives. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
 }
 
 /** §13.2 */
