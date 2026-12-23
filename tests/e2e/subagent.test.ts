@@ -156,7 +156,7 @@ describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
 
     expect(run.code, diagnose(run)).toBe(0)
     // The orchestrator's system prompt carried the routing rules, listed subagent among
-    // its tools and had the rules on when to delegate.
+    // its tools and had the rules on when to use subagents.
     expect(run.final, diagnose(run)).toBe('ROUTED guide=yes listed=yes when=yes')
     const launches = run.toolResults.filter((result) => result.tool === 'subagent' && result.text.startsWith('Started'))
     expect(launches.map((result) => /\((\w+), general-purpose\)/.exec(result.text)?.[1])).toEqual(['a', 'b'])

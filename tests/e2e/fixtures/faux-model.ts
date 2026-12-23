@@ -13,7 +13,7 @@
  *   ROUTE     start QUICK subagent a; on its notice start an unrelated QUICK subagent b;
  *             on b's notice list the subagents with status, then report whether its own
  *             system prompt carried the routing rules, listed subagent among its tools and
- *             had the rules on when to delegate
+ *             had the rules on when to use subagents
  *   QUEUE     (parent in rpc mode) start a, b and c, which all ask a question, then stay
  *             busy: sleep, answer c unasked, say BUSY DONE. The questions of a and b must
  *             come after that, merged into one notice; answer them, then report
@@ -82,7 +82,7 @@ function child(context: Context) {
     const tools = toolNames(context)
     const system = systemText(context)
     const color = /ANSWER: (\w+)/.exec(text)?.[1]
-    return fauxAssistantMessage(`final: painted ${color} [subagent=${yesNo(tools.has('subagent'))} question=${yesNo(tools.has('question'))} note=${yesNo(system.includes('NEEDS_INPUT'))} delegate=${yesNo(system.includes('Use subagent'))}]`)
+    return fauxAssistantMessage(`final: painted ${color} [subagent=${yesNo(tools.has('subagent'))} question=${yesNo(tools.has('question'))} note=${yesNo(system.includes('NEEDS_INPUT'))} delegate=${yesNo(system.includes('Use the Explore subagent'))}]`)
   }
   if (text.includes('CONTEXT')) return fauxAssistantMessage(`final: ${contextCounts('CONTEXT', systemText(context))}`)
   if (text.includes('QUICK')) {
@@ -143,7 +143,7 @@ function route(context: Context) {
       const system = systemText(context)
       const section = (name: string): string => system.split(`<${name}>`)[1]?.split(`</${name}>`)[0] ?? ''
       const listed = section('tools').includes('\n- subagent: ')
-      const when = section('rules').includes('Use subagent with the Explore agent')
+      const when = section('rules').includes('Use the Explore subagent when')
       return fauxAssistantMessage(`ROUTED guide=${yesNo(system.includes('Routing work:'))} listed=${yesNo(listed)} when=${yesNo(when)}`)
     }
     return fauxAssistantMessage('waiting for the subagent')
