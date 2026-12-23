@@ -89,6 +89,7 @@ Ask the auth subagent to use OAuth instead
 |---|---|---|
 | `PI_CODE_SUBAGENT_MAX_LIVE` | 8 | Child processes alive at once |
 | `PI_CODE_SUBAGENT_IDLE_TTL_MS` | 600000 | Idle time before a child is closed; 0 closes it after every turn |
+| `PI_CODE_SUBAGENT_STALL_MS` | 600000 | How long a running subagent may send nothing before the orchestrating agent is told |
 | `PI_CODE_SUBAGENT_SESSION_RETENTION_DAYS` | 30 | Days to keep subagent session files |
 
 ## Agent Definitions

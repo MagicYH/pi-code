@@ -17,12 +17,16 @@ import { errorMessage } from '../internal/values.ts'
 import { taskWithStartContext } from './child.ts'
 import { hasDescendants } from './descendants.ts'
 import { RpcChild, type RpcChildOptions, type RpcEvent } from './rpc-child.ts'
-import { foldEvent, needsInputOf, oneLine, pushActivity, pushWork, summaryOf } from './run-events.ts'
-import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunState, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
+import { foldEvent, markActive, needsInputOf, oneLine, pushActivity, pushWork, summaryOf } from './run-events.ts'
+import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunState, type Segment, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
 import type { AgentWorktree } from './worktree.ts'
 
-/** What a finished segment, a crash or a user's stop tells the orchestrator. */
-export type Notice = { kind: 'segment'; run: Run; result: LastResult; contextPercent?: number; lostBackgroundProcesses: boolean; reminder: boolean; unsolicited: boolean } | { kind: 'crashed'; run: Run; error: string; stderrTail: string } | { kind: 'user-stop'; run: Run }
+/** What a finished segment, a crash, a quiet spell or a user's stop tells the orchestrator. */
+export type Notice =
+  | { kind: 'segment'; run: Run; result: LastResult; contextPercent?: number; lostBackgroundProcesses: boolean; reminder: boolean; unsolicited: boolean }
+  | { kind: 'crashed'; run: Run; error: string; stderrTail: string }
+  | { kind: 'stalled'; run: Run; silentMs: number }
+  | { kind: 'user-stop'; run: Run }
 
 export interface PhaseEvent {
   phase: 'start' | 'stop'
@@ -45,6 +49,8 @@ export interface ManagerDeps {
 export interface ManagerConfig {
   maxLive: number
   idleTtlMs: number
+  /** How long a running subagent may send nothing before the orchestrator is told. */
+  stallMs: number
   retain: number
   timeouts: { getState: number; prompt: number; clearQueue: number; abort: number; stats: number; stopCommands: number }
   shutdown: { graceMs: number; termMs: number }
@@ -53,6 +59,7 @@ export interface ManagerConfig {
 export const DEFAULT_CONFIG: ManagerConfig = {
   maxLive: 8,
   idleTtlMs: 600_000,
+  stallMs: 600_000,
   retain: 50,
   timeouts: { getState: 15_000, prompt: 30_000, clearQueue: 5_000, abort: 15_000, stats: 2_000, stopCommands: 5_000 },
   shutdown: { graceMs: 3_000, termMs: 5_000 },
@@ -66,7 +73,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ManagerConf
     const value = Number(raw)
     return Number.isInteger(value) && value >= min ? value : fallback
   }
-  return { ...DEFAULT_CONFIG, maxLive: int('PI_CODE_SUBAGENT_MAX_LIVE', DEFAULT_CONFIG.maxLive, 1), idleTtlMs: int('PI_CODE_SUBAGENT_IDLE_TTL_MS', DEFAULT_CONFIG.idleTtlMs, 0) }
+  return { ...DEFAULT_CONFIG, maxLive: int('PI_CODE_SUBAGENT_MAX_LIVE', DEFAULT_CONFIG.maxLive, 1), idleTtlMs: int('PI_CODE_SUBAGENT_IDLE_TTL_MS', DEFAULT_CONFIG.idleTtlMs, 0), stallMs: int('PI_CODE_SUBAGENT_STALL_MS', DEFAULT_CONFIG.stallMs, 1) }
 }
 
 export interface LaunchSpec {
@@ -185,17 +192,26 @@ export class RunManager {
   }
 
   /** Runs still doing background work: queued, starting, running or stopping. */
-  activeCount(owner?: string): number {
-    let count = 0
-    for (const run of this.runs.values()) {
+  private active(owner?: string): Run[] {
+    return this.list(owner).filter((run) => {
       // So does a run whose notice is still being prepared, or one holding messages it has
       // yet to start on (closing, or parked waiting for a slot): a print-mode parent that
       // saw either as idle would end its run and lose the result.
       const waking = (run.state === 'closing' || run.state === 'parked') && run.pending.length > 0
-      const active = ACTIVE_STATES.has(run.state) || waking || (this.noticesInFlight.get(run.id) ?? 0) > 0
-      if (active && (owner === undefined || run.ownerSessionId === owner)) count++
-    }
-    return count
+      return ACTIVE_STATES.has(run.state) || waking || (this.noticesInFlight.get(run.id) ?? 0) > 0
+    })
+  }
+
+  activeCount(owner?: string): number {
+    return this.active(owner).length
+  }
+
+  /** How much longer the owner's subagents are worth waiting for: until each has been
+   * silent for twice stallMs, so the orchestrator is told after the first half and has the
+   * second to act on it. 0 when none is active. */
+  patienceMs(owner: string): number {
+    const now = this.deps.now()
+    return Math.max(0, ...this.active(owner).map((run) => run.lastEventAt + 2 * this.config.stallMs - now))
   }
 
   list(owner?: string): Run[] {
@@ -254,6 +270,8 @@ export class RunManager {
       remindedAt: 0,
       createdAt: now,
       lastActiveAt: now,
+      lastEventAt: now,
+      thinkingTail: '',
       stderrTail: '',
       worktree: spec.worktree,
       cleanup: spec.cleanup,
@@ -352,6 +370,7 @@ export class RunManager {
     run.state = 'starting'
     run.error = undefined
     run.closeReason = undefined
+    markActive(run, this.deps.now())
     this.removeFromQueue(run)
     this.changed()
     const stillStarting = (): boolean => run.generation === gen && run.state === 'starting'
@@ -432,7 +451,28 @@ export class RunManager {
   private ensureSegment(run: Run, unsolicited: boolean): void {
     if (run.segment) return
     run.segment = { startedAt: this.deps.now(), turns: 0, toolCalls: 0, usage: emptyUsage(), unsolicited, lastText: '' }
+    markActive(run, run.segment.startedAt)
+    this.watchForStall(run, run.segment, this.config.stallMs)
     this.deps.phase({ phase: 'start', agentType: run.agent, agentId: run.id, ownerSessionId: run.ownerSessionId })
+  }
+
+  /** Tell the orchestrator once when a working child has sent nothing for stallMs. The
+   * child is left alone: what to do about it is the orchestrator's call. */
+  private watchForStall(run: Run, segment: Segment, delay: number): void {
+    const check = (): void => {
+      if (run.segment !== segment || run.state !== 'running') return
+      const silentMs = this.deps.now() - run.lastEventAt
+      if (silentMs < this.config.stallMs) {
+        this.watchForStall(run, segment, this.config.stallMs - silentMs)
+        return
+      }
+      if (!run.stalled) {
+        run.stalled = true
+        this.deps.notify({ kind: 'stalled', run, silentMs })
+      }
+      this.watchForStall(run, segment, this.config.stallMs)
+    }
+    setTimeout(check, delay).unref()
   }
 
   private onEvent(run: Run, gen: number, event: RpcEvent): void {
@@ -684,6 +724,7 @@ export class RunManager {
     const message: PendingMessage = { text, delivery, receivedAt: this.deps.now() }
     if (run.state === 'crashed' && !this.resumable(run)) return { ok: false, run, error: run.error ?? 'it failed' } // P-3
     run.messagesReceived++
+    markActive(run, message.receivedAt)
     pushWork(run, { at: message.receivedAt, kind: 'message', text, delivery })
     switch (run.state) {
       case 'queued':

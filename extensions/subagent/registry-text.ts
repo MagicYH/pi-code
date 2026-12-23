@@ -20,6 +20,7 @@ const DETAIL_TAIL_BYTES = 2 * 1024
 const STDERR_NOTICE_BYTES = 1024
 const TASK_PREVIEW_CHARS = 200
 const DIGEST_CHARS = 100
+const THINKING_CHARS = 500
 const OTHERS_MAX = 8
 const DETAIL_LOG_ENTRIES = 10
 const WIDGET_LINE_CHARS = 100
@@ -40,7 +41,7 @@ export const SUBAGENT_GUIDELINES = [
   'Use the Explore subagent when something in the code has to be found or understood: where a feature is implemented, which files a flow goes through, what calls a function.',
   'Use the Plan subagent when something has to be thought through before acting: working out an approach, breaking work into steps, judging the impact and the risks.',
   'Use the general-purpose subagent when there is concrete work to complete: changing code, writing tests and getting them to pass, tracking down a failure, running a deployment, putting material together. When a listed subagent is a closer match for the work, use that one.',
-  'When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend.',
+  "When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend. Do not put them all in one subagent's task: it would do them one after another.",
   'Write each subagent task to stand alone, since the subagent has not seen this conversation: what to do, what you already know or ruled out, which files matter, what counts as done, and what to report.',
   'Subagents run in the background and a notification brings each result, so do not poll subagent status. Do not do the work you gave a subagent yourself while it runs, and wait for its result before you answer the part it covers. Do other work meanwhile, or end your turn: the notification resumes you.',
 ]
@@ -129,6 +130,26 @@ function segmentSection(notice: Extract<Notice, { kind: 'segment' }>, unsolicite
   return lines.join('\n')
 }
 
+/** How far a run is: what it is doing now, and how much it has done. */
+function progressLines(run: Run, now: number, contextPercent?: number): string[] {
+  const lines: string[] = []
+  if (run.currentTool) lines.push(`Current tool: ${run.currentTool.preview} (running ${formatDuration(now - run.currentTool.startedAt)})`)
+  const tools = run.activity.filter((item) => item.kind === 'tool').slice(-5)
+  if (tools.length > 0) lines.push(`Recent tools: ${tools.map((item) => `${item.text} ${item.done ? (item.error ? '✗' : '✓') : '…'}`).join('; ')}`)
+  const thinking = run.segment ? run.thinkingTail.replace(/\s+/g, ' ').trim().slice(-THINKING_CHARS) : ''
+  if (thinking) lines.push(`Thinking (tail): ${thinking}`)
+  const turn = run.segment ? `this turn ${run.segment.turns} turns, ${run.segment.toolCalls} tool call${run.segment.toolCalls === 1 ? '' : 's'}, ${formatCost(run.segment.usage.cost)}; ` : ''
+  const context = contextPercent === undefined ? '' : `; context ${Math.round(contextPercent)}%`
+  lines.push(`Usage: ${turn}total ${run.usage.turns} turns ${formatCost(run.usage.cost)}${context}`)
+  return lines
+}
+
+function stalledSection({ run, silentMs }: Extract<Notice, { kind: 'stalled' }>): string {
+  const lines = [`${label(run)} — no activity for ${formatDuration(silentMs)}; it is still running and was not stopped.`, ...progressLines(run, run.lastEventAt + silentMs)]
+  lines.push(`You decide: end your turn to keep waiting, look again with subagent({status: "${run.id}"}), redirect it with subagent_message({to: "${run.id}", message: "...", delivery: "interrupt"}), or stop it with subagent({cancel: "${run.id}"}). If you answer without its result, say what is missing.`)
+  return lines.join('\n')
+}
+
 function crashSection(notice: Extract<Notice, { kind: 'crashed' }>, resumable: boolean): string {
   const { run } = notice
   const lines = [`${label(run)} — failed: ${notice.error}`]
@@ -143,6 +164,7 @@ export function notificationText(notices: ReadonlyArray<Notice>, others: string,
   const sections = notices.map((notice) => {
     if (notice.kind === 'segment') return segmentSection(notice, notice.unsolicited)
     if (notice.kind === 'crashed') return crashSection(notice, resumable(notice.run))
+    if (notice.kind === 'stalled') return stalledSection(notice)
     return `${label(notice.run)} — stopped by the user.`
   })
   const asking = notices.flatMap((notice) => (notice.kind === 'segment' && notice.result.needsInput !== undefined ? [{ run: notice.run, question: notice.result.needsInput }] : []))
@@ -276,7 +298,7 @@ function workLine(entry: WorkEntry, now: number): string {
 
 function stateLine(run: Run, now: number): string {
   const state = visibleState(run.state)
-  if (state === 'running' && run.segment) return `running for ${formatDuration(now - run.segment.startedAt)}`
+  if (state === 'running' && run.segment) return `running for ${formatDuration(now - run.segment.startedAt)}, last activity ${formatDuration(now - run.lastEventAt)} ago`
   if (state === 'idle' || state === 'stopped' || state === 'failed') return `${state} for ${formatDuration(now - run.lastActiveAt)}`
   return state
 }
@@ -287,15 +309,10 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
   const task = run.task.replace(/\s+/g, ' ').trim()
   lines.push(`Task: ${task.length > TASK_PREVIEW_CHARS ? `${task.slice(0, TASK_PREVIEW_CHARS)}…` : task}`)
   if (run.error) lines.push(`Error: ${run.error}`)
-  if (run.currentTool) lines.push(`Current tool: ${run.currentTool.preview} (running ${formatDuration(now - run.currentTool.startedAt)})`)
-  const tools = run.activity.filter((item) => item.kind === 'tool').slice(-5)
-  if (tools.length > 0) lines.push(`Recent tools: ${tools.map((item) => `${item.text} ${item.done ? (item.error ? '✗' : '✓') : '…'}`).join('; ')}`)
+  lines.push(...progressLines(run, now, contextPercent))
   const notes = run.activity.filter((item) => item.kind !== 'tool').slice(-3)
   if (notes.length > 0) lines.push(`Recent events: ${notes.map((item) => item.text).join('; ')}`)
   if (run.queue.steering.length + run.queue.followUp.length + run.pending.length > 0) lines.push(`Queued messages: steering ${run.queue.steering.length}, follow-up ${run.queue.followUp.length}, waiting for the process ${run.pending.length}`)
-  const turn = run.segment ? `this turn ${run.segment.turns} turns ${formatCost(run.segment.usage.cost)}; ` : ''
-  const context = contextPercent === undefined ? '' : `; context ${Math.round(contextPercent)}%`
-  lines.push(`Usage: ${turn}total ${run.usage.turns} turns ${formatCost(run.usage.cost)}${context}`)
   if (run.last) lines.push(`Last result: ${run.last.outcome}${run.last.needsInput ? ` — needs input: "${run.last.needsInput}"` : ''}`)
   if (run.session.file) lines.push(`Session file: ${run.session.file}`)
   if (run.worktree) lines.push(`Worktree: ${run.worktree.dir} (branch ${run.worktree.branch})`)

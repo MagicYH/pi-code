@@ -12,6 +12,7 @@ const TEXT_TAIL_CHARS = 64 * 1024
 const ACTIVITY_MAX = 200
 const PREVIEW_CHARS = 120
 const WORK_LOG_MAX = 40
+const THINKING_TAIL_CHARS = 1000
 const WORK_TEXT_CHARS = 160
 
 interface WireUsage {
@@ -98,9 +99,23 @@ function onAssistantEnd(run: Run, message: WireAssistant): void {
   if (text) appendTail(run, `${text}\n`)
 }
 
+/** The child was heard from, or given work: it is not quiet. */
+export function markActive(run: Run, now: number): void {
+  run.lastEventAt = now
+  run.stalled = false
+}
+
+function onThinking(run: Run, record: RpcEvent): void {
+  const event = record.assistantMessageEvent as { type?: string; delta?: string } | undefined
+  if (event?.type === 'thinking_start') run.thinkingTail = ''
+  else if (event?.type === 'thinking_delta') run.thinkingTail = (run.thinkingTail + (event.delta ?? '')).slice(-THINKING_TAIL_CHARS)
+}
+
 /** Apply one event's bookkeeping. Returns true for an assistant message_end, the turn
  * boundary the maxTurns cap is checked at. */
 export function foldEvent(run: Run, event: RpcEvent, now: number): boolean {
+  markActive(run, now)
+  onThinking(run, event)
   switch (event.type) {
     case 'message_end': {
       const message = event.message as WireAssistant | undefined

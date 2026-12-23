@@ -7,6 +7,7 @@
  *   ASK       delegate WORK to w1, answer its NEEDS_INPUT question, then report
  *   PARALLEL  start two QUICK subagents in one call, then report what they said
  *   CANCEL    start a LONG subagent, wait a moment, cancel it, then say so
+ *   STALL     start a LONG subagent, and answer without its result when told it is quiet
  *   WIDGET    start QUICK subagent a and LONG subagent b in one call (for the TUI widget)
  *   MANY      start LONG subagent b and QUICK subagents c1 to c6 in one call, seven in all,
  *             more than the TUI widget lists before folding the rest away
@@ -101,6 +102,7 @@ const FIRST_CALL: Array<[string, ToolArgs]> = [
   ['WIDGET', { tasks: [quick('one', 'a'), { agent: 'general-purpose', task: 'LONG job', name: 'b' }] }],
   ['MANY', { tasks: [{ agent: 'general-purpose', task: 'LONG job', name: 'b' }, ...[1, 2, 3, 4, 5, 6].map((n) => quick(`c${n}`, `c${n}`))] }],
   ['CANCEL', { agent: 'general-purpose', task: 'LONG job', name: 'w1' }],
+  ['STALL', { agent: 'general-purpose', task: 'LONG job', name: 'w1' }],
   ['SUBCTX', { agent: 'general-purpose', task: 'CONTEXT please', name: 'c1' }],
 ]
 
@@ -109,6 +111,14 @@ function cancelStep(last: Message, text: string) {
   if (last.toolName === 'subagent' && text.startsWith('Started')) return fauxAssistantMessage([fauxToolCall('bash', { command: 'sleep 3' })])
   if (last.toolName === 'bash') return fauxAssistantMessage([fauxToolCall('subagent', { cancel: 'w1' })])
   return fauxAssistantMessage(`cancelled: ${text}`)
+}
+
+/** What the orchestrator does with a notice, for the scripts without one of their own. */
+function onNotice(messages: Message[], first: string, text: string) {
+  if (first.includes('STALL')) return fauxAssistantMessage(`STALLED: ${/w1 .*still running/.exec(text)?.[0] ?? text}`)
+  if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
+  const finals = messages.flatMap((message) => textOf(message).match(/final: [^\n|<>]*[^\n|<> ]/g) ?? [])
+  return fauxAssistantMessage(`REPORT <<${[...new Set(finals)].sort().join(' | ')}>>`)
 }
 
 function orchestrator(context: Context) {
@@ -124,11 +134,7 @@ function orchestrator(context: Context) {
   if (first.includes('ATTACH')) return attachScript(context)
   if (first.includes('IDLE')) return idleScript(context)
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
-  if (text.includes('<subagent-notification>')) {
-    if (text.includes('Needs your input')) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'w1', message: 'ANSWER: blue' })])
-    const finals = messages.flatMap((message) => textOf(message).match(/final: [^\n|<>]*[^\n|<> ]/g) ?? [])
-    return fauxAssistantMessage(`REPORT <<${[...new Set(finals)].sort().join(' | ')}>>`)
-  }
+  if (text.includes('<subagent-notification>')) return onNotice(messages, first, text)
   const call = FIRST_CALL.find(([keyword]) => first.includes(keyword))?.[1] ?? { agent: 'general-purpose', task: 'WORK please', name: 'w1' }
   return fauxAssistantMessage([fauxToolCall('subagent', call)])
 }

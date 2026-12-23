@@ -53,10 +53,6 @@ export { agentsListText } from './registry-text.ts'
 export { formatTokens, getFinalOutput } from './render.ts'
 export { getPiInvocation } from './run.ts'
 
-/** How long a print or json parent waits at the end of its turn for its subagents,
- * like `claude -p` (10 minutes). */
-const PRINT_WAIT_MS = 10 * 60 * 1000
-
 const WIDGET_THROTTLE_MS = 500
 /** Subagents the TUI widget lists under its header, active first. */
 const WIDGET_MAX_RUNS = 5
@@ -122,13 +118,12 @@ function callSummary(args: SubagentParamsStatic, theme: Theme): string {
   return args.task ? `${head}\n  ${theme.fg('dim', preview(args.task))}` : head
 }
 
-/** Wait until `owner` has a notice to hand back, it has no active subagent left, or the
- * time is up. True when there is a notice. */
-async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms
+/** Wait until `owner` has a notice to hand back, or no subagent of its is worth waiting
+ * for: none is active, or those that are have long gone quiet. True when there is a notice. */
+async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier): Promise<boolean> {
   while (!notices.hasPending(owner)) {
-    const remaining = deadline - Date.now()
-    if (manager.activeCount(owner) === 0 || remaining <= 0) return false
+    const remaining = manager.patienceMs(owner)
+    if (remaining === 0) return false
     let timer: NodeJS.Timeout | undefined
     await Promise.race([
       notices.whenPending(),
@@ -335,13 +330,13 @@ export default function subagentExtension(pi: ExtensionAPI) {
   })
 
   // A print or json parent exits once its turn ends, which would lose every background
-  // result. Like `claude -p`, it waits here for its subagents (up to 10 minutes) and
+  // result. It waits here for its subagents for as long as they keep working, and
   // hands each batch of notices back as a follow-up, which keeps the run going.
   pi.on('agent_end', async (_event, ctx) => {
     if (ctx.mode !== 'print' && ctx.mode !== 'json') return
     const owner = currentSessionId
     if (!owner) return
-    if (await waitForNotices(owner, manager, notices, PRINT_WAIT_MS)) notices.flush({ followUp: true })
+    if (await waitForNotices(owner, manager, notices)) notices.flush({ followUp: true })
   })
 
   pi.on('session_shutdown', (event) => {

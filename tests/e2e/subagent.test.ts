@@ -175,6 +175,20 @@ describe.skipIf(!E2E_SUPPORTED)('subagents end to end with real pi', () => {
     expect(status).toContain('    task: QUICK two\n    latest: completed — did two [asked=yes]')
   })
 
+  it('tells the main agent when a subagent goes quiet, and ends with its answer if nothing more comes', { timeout: 90_000 }, async () => {
+    const ws = workspace()
+    const run = await runPi(ws, 'STALL', { PI_CODE_SUBAGENT_STALL_MS: '3000' })
+
+    expect(run.code, diagnose(run)).toBe(0)
+    expect(run.final, diagnose(run)).toMatch(/^STALLED: w1 agent=general-purpose — no activity for \d+s; it is still running/)
+    const notices = run.messages.map(textOf).filter((text) => text.includes('<subagent-notification>'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toContain('Current tool: bash sleep 47; echo never')
+    // It waited a second quiet period for more, not for the 47 s command.
+    expect(run.ms).toBeLessThan(40_000)
+    expect(await settle(() => leftovers(ws).length === 0), leftovers(ws).join('\n')).toBe(true)
+  })
+
   it('cancels a working subagent and ends its tool processes', { timeout: 90_000 }, async () => {
     const ws = workspace()
     const run = await runPi(ws, 'CANCEL')

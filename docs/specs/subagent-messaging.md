@@ -549,6 +549,7 @@ pending 里有多条时，合并成一条 prompt，按到达顺序用空行分�
 |---|---|---|
 | 一轮结束（R-1、R-2），包括子进程自行开始的一轮 | 是 | 是（`triggerTurn: true`；主 agent 正在运行时按 steer 插入） |
 | crashed（S-2、S-3、R-7） | 是 | 是 |
+| 运行中但连续 `STALL_MS` 没有任何输出；恢复输出后重新计时 | 是，附进展，不停止它 | 是 |
 | 用户通过 `/tasks stop` 停止 | 是 | 否（`deliverAs: 'nextTurn'`，下次主 agent 运行时看到） |
 | 主 agent 自己调用 `cancel` 停止 | 否（工具返回值已说明） | — |
 | interrupt 引起的 settle、自动关闭、重建成功、进入 / 离开排队 | 否 | — |
@@ -1013,7 +1014,9 @@ pi 1.8.0 列出和查找会话时只扫描会话目录**顶层**的 `*.jsonl`（
 
 P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退出、把通知送进最后一轮）。没有的话，就采用上面的做法。
 
-> **实现（附录 A）：** V6 找到了更好的办法，上面的“在 execute 内等待”没有采用。print/json 模式下，`agent_end` 处理函数等待本会话的子 agent（最多 10 分钟），每有一批通知就以 `followUp` 方式交回主 agent，主 agent 处理完再退出。工具调用本身仍然立即返回。
+> **实现（附录 A）：** V6 找到了更好的办法，上面的“在 execute 内等待”没有采用。print/json 模式下，`agent_end` 处理函数等待本会话的子 agent，每有一批通知就以 `followUp` 方式交回主 agent，主 agent 处理完再退出。工具调用本身仍然立即返回。
+>
+> **等待不限总时长：** 只要子 agent 还有输出就一直等。连续 `STALL_MS` 没有输出时通知主 agent 一次（见 §8.2），不停止子 agent；再过一个 `STALL_MS` 仍没有输出，进程才以主 agent 当时的回答退出。原来固定等 10 分钟，会在子 agent 正常工作时直接退出，丢掉结果。
 
 ## 17. 配置项
 
@@ -1021,6 +1024,7 @@ P0 验证 V6：确认 pi 的 print 模式没有更好的办法（例如推迟退
 |---|---|---|
 | `PI_CODE_SUBAGENT_MAX_LIVE` | 8 | 同时存活的子进程上限 |
 | `PI_CODE_SUBAGENT_IDLE_TTL_MS` | 600000 | 空闲多久后自动关闭；0 表示每轮结束立即关闭 |
+| `PI_CODE_SUBAGENT_STALL_MS` | 600000 | 运行中的子 agent 多久没有任何输出就通知主 agent |
 | `PI_CODE_SUBAGENT_SESSION_RETENTION_DAYS` | 30 | 子 agent 会话文件保留天数 |
 | `PI_CODE_SUBAGENT`（内部） | — | 子进程标记，由父进程设置 |
 

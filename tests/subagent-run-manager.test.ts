@@ -124,7 +124,8 @@ describe('pure helpers', () => {
   it('reads its tunables from the environment, ignoring bad values', () => {
     expect(configFromEnv({ PI_CODE_SUBAGENT_MAX_LIVE: '3', PI_CODE_SUBAGENT_IDLE_TTL_MS: '0' })).toMatchObject({ maxLive: 3, idleTtlMs: 0 })
     expect(configFromEnv({ PI_CODE_SUBAGENT_MAX_LIVE: '0', PI_CODE_SUBAGENT_IDLE_TTL_MS: 'soon' })).toMatchObject({ maxLive: 8, idleTtlMs: 600_000 })
-    expect(configFromEnv({ PI_CODE_SUBAGENT_MAX_LIVE: ' ' })).toMatchObject({ maxLive: 8 })
+    expect(configFromEnv({ PI_CODE_SUBAGENT_MAX_LIVE: ' ' })).toMatchObject({ maxLive: 8, stallMs: 600_000 })
+    expect(configFromEnv({ PI_CODE_SUBAGENT_STALL_MS: '5000' })).toMatchObject({ stallMs: 5000 })
   })
 
   it('keeps one process-wide manager', () => {
@@ -603,5 +604,45 @@ describe('RunManager transitions', () => {
   it('reports an unknown run', async () => {
     const { manager } = setup()
     expect(await manager.send('sa-nothere', 'x', 'auto')).toEqual({ ok: false, error: 'unknown' })
+  })
+})
+
+describe('a subagent that goes quiet', () => {
+  const stalls = (notices: Notice[]) => notices.filter((notice) => notice.kind === 'stalled')
+
+  it('is reported once, keeps running, and still delivers its result', async () => {
+    const { launch, notices, segments } = setup({ stallMs: 200 })
+    const run = launch('[[sleep:1200]]')
+    await waitFor(() => stalls(notices).length > 0)
+    expect(run.state).toBe('running')
+    expect(run.child?.hasExited).toBe(false)
+    expect(stalls(notices)[0]).toMatchObject({ run, silentMs: expect.any(Number) })
+    await waitFor(() => segments().length === 1)
+    expect(segments()[0].result.outcome).toBe('completed')
+    expect(stalls(notices)).toHaveLength(1)
+  })
+
+  it('is not reported while it keeps working, however long that takes', async () => {
+    const { launch, notices, segments } = setup({ stallMs: 400 })
+    launch('[[tools:20]]')
+    await waitFor(() => segments().length === 1)
+    expect(segments()[0].result.durationMs).toBeGreaterThan(800)
+    expect(stalls(notices)).toHaveLength(0)
+  })
+
+  it('is worth waiting for until it has been silent for twice that time; a message starts the count again', async () => {
+    let now = 1000
+    const { manager, launch } = setup({ stallMs: 60_000 }, { now: () => now })
+    expect(manager.patienceMs('s1')).toBe(0)
+    const run = launch('[[sleep:60000]]')
+    await waitFor(() => run.currentTool !== undefined)
+    expect(manager.patienceMs('s1')).toBe(120_000)
+    expect(manager.patienceMs('another session')).toBe(0)
+    now += 119_000
+    expect(manager.patienceMs('s1')).toBe(1000)
+    now += 5000
+    expect(manager.patienceMs('s1')).toBe(0)
+    await manager.send(run.id, 'how far are you?', 'auto')
+    expect(manager.patienceMs('s1')).toBe(120_000)
   })
 })
