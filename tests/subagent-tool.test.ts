@@ -167,7 +167,7 @@ describe('registration', () => {
     expect(h.commands.get('tasks')?.description).toContain('/tasks send')
   })
 
-  it('lists both tools in the prompt and says when to delegate, each rule naming the tool', () => {
+  it('lists both tools in the prompt and says when to use subagents, each rule naming the tool', () => {
     const h = register()
     const tool = (name: string) => h.tools.get(name) as unknown as { promptSnippet?: string; promptGuidelines?: string[] }
     expect(tool('subagent').promptSnippet).toMatch(/^Delegate a task/)
