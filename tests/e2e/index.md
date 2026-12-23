@@ -38,7 +38,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | delegates, answers the subagent question, and reports its result | `ASK` | Child asks with `NEEDS_INPUT`; parent answers with `subagent_message`. Child has no `subagent` or `question` tool, its prompt carries the note, and its rules say nothing about delegating. Session file is under `subagents/<parent id>/`. No leftover processes; the global `settings.json` is unchanged. |
 | rebuilds a subagent closed after its turn from its session file | `ASK` with `PI_CODE_SUBAGENT_IDLE_TTL_MS=0` | The answer reaches a closed child, which is rebuilt from the same session file. |
 | runs several subagents from one call and waits for all of them | `PARALLEL` | Two runs from one `tasks` call; `pi -p` waits for both results. |
-| records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules, lists `subagent` in its tool list, and has the rules on when to delegate. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
+| records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules, lists `subagent` in its tool list, and has the rules on when to use subagents. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
 | cancels a working subagent and ends its tool processes | `CANCEL` | `cancel` stops a run inside a 47 s bash command. The parent exits promptly. The command's processes are gone. |
 
 ### `subagent-resume.test.ts` (RPC parent, and the TUI through tmux)
