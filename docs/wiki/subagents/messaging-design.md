@@ -41,7 +41,7 @@ last_updated: 2026-12-23
 ### 1.3 非目标
 
 - 子 agent 之间互相通信（Claude 的 agent teams）；
-- 主 pi 进程重启后恢复子 agent（会话文件保留，恢复留到后续版本）；
+- 主 pi 进程重启后恢复子 agent（已由后续设计 [`resume-design.md`](resume-design.md) 实现）；
 - 把子 agent 的权限请求交给用户：子 agent 没有 UI，遇到需要确认的操作一律按拒绝处理。
 
 ## 2. 已定决策
@@ -57,7 +57,7 @@ last_updated: 2026-12-23
 | D-7 | 进程由系统自动管理 | 空闲超时、名额不够、会话结束时自动关闭；关闭后收到消息自动重建，对主 agent 透明 |
 | D-8 | 子 agent 会话持久化 | 存在 `<主会话目录>/subagents/<主会话 id>/`，不出现在 `/resume` 列表中 |
 | D-9 | Esc / Ctrl+C 只打断主 agent | 子 agent 继续运行，需要单独停止（Claude Code 的做法） |
-| D-10 | 主会话结束即停止其子 agent | `/new`、`/resume`、`/fork`、退出时停止；`/reload` 除外 |
+| D-10 | 主会话结束即停止其子 agent | `/new`、`/resume`、`/fork`、退出时停止；`/reload` 除外。回到该会话时重新列出并可继续，见 [`resume-design.md`](resume-design.md) |
 | D-11 | 不提供等待工具 | 主 agent 需要结果就结束本轮，等通知唤醒 |
 | D-12 | 内部同步调用方不变 | agent 类型的 hook、`context: fork` 的 skill 继续使用现有的 print 模式 `runSingleAgent`，不走本设计的新路径 |
 

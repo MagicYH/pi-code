@@ -15,6 +15,7 @@ user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 - **Work record and routing**: each run records its task, the messages it got and a `SUMMARY:` line per turn; status, notices and the widget show them so follow-ups go to the subagent that did the related work and unrelated work gets a new one
 - **Bounded processes**: at most 8 live children, idle ones closed after 10 minutes or evicted for a queued run, rebuilt transparently with `--session`
 - **Persistent sessions**: kept under `subagents/<parent session id>/`, out of `/resume`, pruned after 30 days
+- **Restored with the session**: reopening a session lists the subagents it had, and a message continues any of them from its history
 - **No recursion, no UI**: a child has no `subagent`, `subagent_message` or `question` tool, and its dialogs are cancelled
 - **Controls**: `status`, `cancel`, `/tasks send|stop`, a TUI widget listing up to 5 subagents (active first); `pi -p` waits for its subagents
 
@@ -33,6 +34,8 @@ subagent/
 ├── run-types.ts         # Run state and data shapes
 ├── notifier.ts          # Batching notices into one notification per session
 ├── registry-text.ts     # Text for notifications, status, /tasks and /agents
+├── run-log.ts           # The record of each run in the parent session, and restoring from it
+├── run-lock.ts          # One process at a time per subagent session
 ├── session-store.ts     # Where subagent sessions persist and their pruning
 ├── descendants.ts       # Whether an idle child still has background processes
 ├── run.ts               # Synchronous print-mode runner, for agent hooks and fork skills

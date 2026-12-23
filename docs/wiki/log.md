@@ -12,3 +12,8 @@ Append only, newest last.
 
 - Created `subagents/delegation-decisions.md`. Evidence: ten rounds of the delegation eval in `raw/delegation-eval/`.
 - Open: delegating stays at about 60% whatever the wording, and is two to three times slower than the main agent doing the work.
+
+## [2026-12-23] ingest | Subagent resume design
+
+- Created `subagents/resume-design.md`.
+- `subagents/messaging-design.md`: restoring subagents after a restart is no longer a non-goal, and D-10 links to the new page.

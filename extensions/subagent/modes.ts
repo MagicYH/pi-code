@@ -12,11 +12,13 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { cliSettings } from '../internal/cli-settings.ts'
 import { hasHumanUI } from '../internal/human-ui.ts'
 import { isProjectApproved } from '../internal/project-approval.ts'
+import { checkoutRoot } from '../internal/project-root.ts'
 import { type AgentConfig, resolveModelAlias } from './agents.ts'
 import { agentHooksEnv, agentMemoryPromptSection, childPromptBody, rpcBaseArgs, unresolvedToolsError, withMemoryTools } from './child.ts'
 import { getPiInvocation, removeTmpPrompt, writePromptToTempFile } from './run.ts'
 import { type LaunchSpec, newRunId } from './run-manager.ts'
-import { type AgentWorktree, cleanupAgentWorktree, createAgentWorktree } from './worktree.ts'
+import type { Run } from './run-types.ts'
+import { type AgentWorktree, cleanupAgentWorktree, createAgentWorktree, restoreAgentWorktree } from './worktree.ts'
 
 /**
  * Decide how to gate project-scoped agents, whose system prompt and tools are
@@ -76,9 +78,52 @@ export interface LaunchRequest {
   cwd?: string
 }
 
+/** The directory a run's session goes in: the given one, or a temp one to remove with the run. */
+function sessionDirFor(root: string | undefined): { sessionDir: string; tmpSessionDir?: string } {
+  if (root) {
+    fs.mkdirSync(root, { recursive: true })
+    return { sessionDir: root }
+  }
+  const tmpSessionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-code-subagents-'))
+  return { sessionDir: tmpSessionDir, tmpSessionDir }
+}
+
+/** Whether a path is inside the project a session works in: its checkout, else its cwd. */
+function insideProject(target: string, sessionCwd: string): boolean {
+  const real = (value: string): string => {
+    try {
+      return fs.realpathSync(value)
+    } catch {
+      return path.resolve(value)
+    }
+  }
+  const relative = path.relative(real(checkoutRoot(sessionCwd)), real(target))
+  return relative === '' || !(relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+}
+
+/** The worktree a run works in: the one it had, a new one its agent asks for, or none. */
+async function launchWorktree(agent: AgentConfig, runCwd: string, restored: Run | undefined, inside: boolean): Promise<{ worktree?: AgentWorktree; recreated?: boolean } | { error: string }> {
+  if (restored) {
+    // It stays where it was, whatever its agent's definition says now: its history does.
+    const worktree = restored.worktree
+    if (!worktree) return {}
+    // Creating a worktree runs the repository's hooks, and the path comes from a record.
+    if (!inside && !fs.existsSync(worktree.dir)) return { error: `its worktree is gone, and its repository ${runCwd} is outside this project` }
+    const back = await restoreAgentWorktree(runCwd, worktree)
+    if ('error' in back) return { error: `its worktree ${worktree.dir} (branch ${worktree.branch}) could not be restored: ${back.error}` }
+    return { worktree, recreated: back.recreated }
+  }
+  if (agent.isolation !== 'worktree') return {}
+  const created = await createAgentWorktree(runCwd, agent.name)
+  if ('error' in created) return { error: `isolation: worktree could not be created for ${agent.name}: ${created.error}` }
+  return { worktree: created }
+}
+
 /** Build a run's spawn spec, or say why it cannot start. Creates the temp prompt file
- * and the worktree the run owns; its cleanup removes both. */
-export async function prepareLaunch(request: LaunchRequest, context: LaunchContext): Promise<LaunchSpec | { error: string }> {
+ * and the worktree the run owns; its cleanup removes both. With `restored`, a run brought
+ * back from the session's record, it keeps that run's id, session directory and worktree
+ * and takes everything else from the agent as it is defined now. */
+export async function prepareLaunch(request: LaunchRequest, context: LaunchContext, restored?: Run): Promise<(LaunchSpec & { worktreeRecreated?: boolean }) | { error: string }> {
   const agent = context.agents.find((a) => a.name === request.agent)
   if (!agent) {
     const available = context.agents.map((a) => `"${a.name}"`).join(', ') || 'none'
@@ -89,11 +134,15 @@ export async function prepareLaunch(request: LaunchRequest, context: LaunchConte
   const runCwd = request.cwd ? path.resolve(context.defaultCwd, request.cwd) : context.defaultCwd
   if (!fs.existsSync(runCwd)) return { error: `Working directory does not exist: ${runCwd}` }
 
+  // The model chose a new run's cwd in this session; a restored run's comes from a record,
+  // so this project's approval does not extend to a directory outside it.
+  const inside = restored === undefined || insideProject(runCwd, context.defaultCwd)
+
   // Project/local memory is anchored at the session project (defaultCwd), which is the
   // one projectApproved gated, never the model-supplied cwd.
   const memorySection = agentMemoryPromptSection(agent, context.defaultCwd, context.projectApproved)
   const invocationAgent: AgentConfig = memorySection ? { ...agent, tools: withMemoryTools(agent.tools) } : agent
-  const args = rpcBaseArgs(invocationAgent, resolveModelAlias(agent.modelAlias, context.availableModels), context.projectApproved)
+  const args = rpcBaseArgs(invocationAgent, resolveModelAlias(agent.modelAlias, context.availableModels), context.projectApproved && inside)
   // Claude's subagents see the parent's --settings and --setting-sources.
   args.push(...cliSettings().forwardArgs)
 
@@ -105,25 +154,16 @@ export async function prepareLaunch(request: LaunchRequest, context: LaunchConte
     args.push('--system-prompt', tmpPrompt.filePath)
   }
 
-  let worktree: AgentWorktree | undefined
-  if (agent.isolation === 'worktree') {
-    const created = await createAgentWorktree(runCwd, agent.name)
-    if ('error' in created) {
-      removeTmpPrompt(tmpPrompt)
-      return { error: `isolation: worktree could not be created for ${agent.name}: ${created.error}` }
-    }
-    worktree = created
+  const tree = await launchWorktree(agent, runCwd, restored, inside)
+  if ('error' in tree) {
+    removeTmpPrompt(tmpPrompt)
+    return tree
   }
+  const worktree = tree.worktree
 
-  let sessionDir = context.sessionRoot
-  let tmpSessionDir: string | undefined
-  if (sessionDir) fs.mkdirSync(sessionDir, { recursive: true })
-  else {
-    tmpSessionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-code-subagents-'))
-    sessionDir = tmpSessionDir
-  }
+  const { sessionDir, tmpSessionDir } = sessionDirFor(restored?.session.dir ?? context.sessionRoot)
 
-  const id = newRunId()
+  const id = restored?.id ?? newRunId()
   const invocation = getPiInvocation(args)
   const cleanup = (): void => {
     removeTmpPrompt(tmpPrompt)
@@ -138,6 +178,7 @@ export async function prepareLaunch(request: LaunchRequest, context: LaunchConte
     task: request.task,
     name: request.name,
     ownerSessionId: context.ownerSessionId,
+    cwd: runCwd,
     spawn: {
       command: invocation.command,
       baseArgs: invocation.args,
@@ -148,6 +189,7 @@ export async function prepareLaunch(request: LaunchRequest, context: LaunchConte
     },
     sessionDir,
     worktree,
+    worktreeRecreated: tree.recreated,
     cleanup,
   }
 }

@@ -8,18 +8,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, hasTmux, leftovers, SETTINGS, settle, startTui, workspace } from './helpers.ts'
-
-/** The widget's lines on screen from its header, without the TUI's own indent. */
-function widgetOnScreen(screen: string): string[] {
-  const lines = screen.split('\n')
-  // The header starts its line; transcript text such as "Stopped 7 subagents: ..." does not.
-  const header = lines.findIndex((line) => /^ *subagents: /.test(line))
-  if (header === -1) return []
-  const pad = lines[header].indexOf('subagents: ')
-  const end = lines.findIndex((line, index) => index > header && !line.startsWith(`${' '.repeat(pad)}  `))
-  return lines.slice(header, end).map((line) => line.slice(pad).trimEnd())
-}
+import { E2E_SUPPORTED, hasTmux, leftovers, SETTINGS, settle, startTui, widgetOnScreen, workspace } from './helpers.ts'
 
 /** A left click on the screen cell (zero-based) as the terminal reports it (SGR mouse). */
 const click = (x: number, y: number): string => `\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`
@@ -38,11 +27,7 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget in the real TUI'
       // a finished with a SUMMARY line, b is still in its 47-second command.
       const running = ['subagents: 1 running · 1 idle · $0.00', '  ● b (general-purpose) running — LONG job', '  ○ a (general-purpose) idle — did one [asked=yes]']
       expect(await settle(shows(...running), 30_000), screen()).toBe(true)
-      // The TUI pads widget lines; drop that indent, keep the widget's own.
-      const lines = screen().split('\n')
-      const header = lines.findIndex((line) => line.includes('subagents: '))
-      const pad = lines[header].indexOf('subagents: ')
-      expect(lines.slice(header, header + 3).map((line) => line.slice(pad).trimEnd())).toEqual(running)
+      expect(widgetOnScreen(screen())).toEqual(running)
 
       // Stopped b drops below idle a: active first, then idle, then stopped.
       tmux('send-keys', '/tasks stop b', 'Enter')
@@ -51,7 +36,7 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget in the real TUI'
 
       // Nothing alive: the widget goes away.
       tmux('send-keys', '/tasks stop all', 'Enter')
-      expect(await settle(() => !screen().includes('subagents: '), 20_000), screen()).toBe(true)
+      expect(await settle(() => widgetOnScreen(screen()).length === 0, 20_000), screen()).toBe(true)
     } finally {
       tmux('kill-server')
     }

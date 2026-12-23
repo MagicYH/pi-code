@@ -16,6 +16,7 @@ function makeRun(over: Partial<Run> = {}): Run {
     task: 'find the auth code',
     ownerSessionId: 's1',
     state: 'idle',
+    cwd: '/w',
     spawn: { command: 'pi', baseArgs: [], cwd: '/w', env: {} },
     session: { id: 'x', dir: '/d', file: '/d/x.jsonl' },
     generation: 1,

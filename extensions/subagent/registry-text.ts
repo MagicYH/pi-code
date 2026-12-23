@@ -101,7 +101,7 @@ function outcomeHeadline(result: LastResult, unsolicited: boolean): string {
 
 /** Counts by visible state, e.g. "2 running, 1 queued, 3 idle". */
 export function stateSummary(runs: ReadonlyArray<Pick<Run, 'state'>>): string {
-  const order: VisibleState[] = ['running', 'queued', 'idle', 'stopping', 'stopped', 'failed']
+  const order: VisibleState[] = ['running', 'queued', 'idle', 'interrupted', 'stopping', 'stopped', 'failed']
   const counts = new Map<VisibleState, number>()
   for (const run of runs) counts.set(visibleState(run.state), (counts.get(visibleState(run.state)) ?? 0) + 1)
   const parts = order.filter((state) => counts.get(state)).map((state) => `${counts.get(state)} ${state}`)
@@ -190,6 +190,31 @@ export function waitingText(runs: ReadonlyArray<Run>): string {
   return [`${count} waiting for your answer:`, ...asking.map(({ run, question }) => `- ${short(run)} asks: "${question}"`), ANSWER_HOW].join('\n')
 }
 
+const RESTORED_MAX = 8
+
+/** For the orchestrator's system prompt after its session was resumed: the subagents
+ * restored with it that it has not messaged or stopped since. One waiting on a question is
+ * left to waitingText. Empty when there are none. */
+export function restoredText(runs: ReadonlyArray<Run>): string {
+  const restored = byActivity(runs.filter((run) => run.restored && ['interrupted', 'idle'].includes(visibleState(run.state)) && !(visibleState(run.state) === 'idle' && run.last?.needsInput !== undefined)))
+  if (restored.length === 0) return ''
+  const lines = restored.slice(0, RESTORED_MAX).map((run) => {
+    const state = visibleState(run.state) === 'interrupted' ? 'interrupted before it finished' : 'idle'
+    return `- ${short(run)} ${state}: ${digestLines(run).join('; ')}${run.unread ? `; ${unreadText(run.unread)}` : ''}`
+  })
+  if (restored.length > RESTORED_MAX) lines.push(`- and ${restored.length - RESTORED_MAX} more; subagent({status: true}) lists all.`)
+  return [
+    'Restored from before this session was left:',
+    ...lines,
+    'They keep their full history: continue one with subagent_message. If interrupted work is still needed, continue it that way; otherwise cancel it. Nothing resumes on its own. A result you have not seen is in the session file subagent({status: "<id>"}) names.',
+  ].join('\n')
+}
+
+/** Said of messages sent just before the session was left. */
+export function unreadText(unread: number): string {
+  return `${unread} earlier message${unread === 1 ? '' : 's'} may not have reached it; repeat what still matters`
+}
+
 /** §8.3 list. */
 export function statusListText(runs: ReadonlyArray<Run>, now: number): string {
   if (runs.length === 0) return 'No subagents in this session.'
@@ -227,7 +252,7 @@ function digestLines(run: Pick<Run, 'task' | 'log'>): string[] {
   return lines
 }
 
-const RANK: Record<VisibleState, number> = { running: 0, queued: 0, stopping: 0, idle: 1, stopped: 2, failed: 2 }
+const RANK: Record<VisibleState, number> = { running: 0, queued: 0, stopping: 0, idle: 1, interrupted: 1, stopped: 2, failed: 2 }
 
 /** Active runs first, then idle, then stopped or failed; most recently active first within each. */
 export function byActivity<T extends Pick<Run, 'state' | 'lastActiveAt'>>(runs: ReadonlyArray<T>): T[] {
@@ -254,7 +279,7 @@ export interface WidgetView {
 }
 
 /** The TUI widget: a header with counts, then up to `max` runs, active first. A running
- * run shows the work it was last given, any other its latest result. */
+ * or interrupted run shows the work it was last given, any other its latest result. */
 export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetView = {}): string[] {
   const needs = runs.filter((run) => visibleState(run.state) === 'idle' && run.last?.needsInput).length
   const cost = runs.reduce((sum, run) => sum + run.usage.cost, 0)
@@ -267,7 +292,7 @@ export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetV
     const state = visibleState(run.state)
     const needsInput = state === 'idle' && run.last?.needsInput !== undefined
     const work = latestEntry(run, (entry) => entry.kind !== 'result')
-    const shown = state === 'running' || state === 'queued' ? work?.text : (latestResult(run)?.text ?? work?.text)
+    const shown = state === 'running' || state === 'queued' || state === 'interrupted' ? work?.text : (latestResult(run)?.text ?? work?.text)
     const text = `${run.name ?? run.id} (${run.agent}) ${needsInput ? 'needs input' : state}${shown ? ` — ${shown}` : ''}`
     return `  ${WIDGET_MARK[needsInput ? 'needs' : state]} ${oneLine(text, WIDGET_LINE_CHARS)}`
   })
@@ -279,7 +304,7 @@ export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetV
   return [`subagents: ${header.join(' · ')}`, ...lines]
 }
 
-const WIDGET_MARK: Record<VisibleState | 'needs', string> = { running: '●', queued: '◌', stopping: '◌', idle: '○', needs: '?', stopped: '■', failed: '✗' }
+const WIDGET_MARK: Record<VisibleState | 'needs', string> = { running: '●', queued: '◌', stopping: '◌', idle: '○', interrupted: '‖', needs: '?', stopped: '■', failed: '✗' }
 
 /** The detail view's work record: its latest entries, oldest first. */
 function workLogLines(run: Pick<Run, 'log'>, now: number): string[] {
@@ -299,7 +324,7 @@ function workLine(entry: WorkEntry, now: number): string {
 function stateLine(run: Run, now: number): string {
   const state = visibleState(run.state)
   if (state === 'running' && run.segment) return `running for ${formatDuration(now - run.segment.startedAt)}, last activity ${formatDuration(now - run.lastEventAt)} ago`
-  if (state === 'idle' || state === 'stopped' || state === 'failed') return `${state} for ${formatDuration(now - run.lastActiveAt)}`
+  if (state === 'idle' || state === 'interrupted' || state === 'stopped' || state === 'failed') return `${state} for ${formatDuration(now - run.lastActiveAt)}`
   return state
 }
 
@@ -313,6 +338,7 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
   const notes = run.activity.filter((item) => item.kind !== 'tool').slice(-3)
   if (notes.length > 0) lines.push(`Recent events: ${notes.map((item) => item.text).join('; ')}`)
   if (run.queue.steering.length + run.queue.followUp.length + run.pending.length > 0) lines.push(`Queued messages: steering ${run.queue.steering.length}, follow-up ${run.queue.followUp.length}, waiting for the process ${run.pending.length}`)
+  if (run.unread) lines.push(unreadText(run.unread))
   if (run.last) lines.push(`Last result: ${run.last.outcome}${run.last.needsInput ? ` — needs input: "${run.last.needsInput}"` : ''}`)
   if (run.session.file) lines.push(`Session file: ${run.session.file}`)
   if (run.worktree) lines.push(`Worktree: ${run.worktree.dir} (branch ${run.worktree.branch})`)
