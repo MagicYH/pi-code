@@ -106,3 +106,15 @@ export function startTui(ws: Workspace, extra: Record<string, string> = {}, args
   tmux('new-session', '-d', '-x', '140', '-y', '45', '-c', ws.project, process.execPath, PI_CLI, '--model', 'faux/faux-1', ...args)
   return { tmux, screen, shows }
 }
+
+/** The subagents widget's lines on screen from its header, without the TUI's own indent. */
+export function widgetOnScreen(screen: string): string[] {
+  const lines = screen.split('\n')
+  // The header starts its line; transcript text such as "Stopped 7 subagents: ..." or
+  // "Other subagents: none." does not.
+  const header = lines.findIndex((line) => /^ *subagents: /.test(line))
+  if (header === -1) return []
+  const pad = lines[header].indexOf('subagents: ')
+  const end = lines.findIndex((line, index) => index > header && !line.startsWith(`${' '.repeat(pad)}  `))
+  return lines.slice(header, end).map((line) => line.slice(pad).trimEnd())
+}

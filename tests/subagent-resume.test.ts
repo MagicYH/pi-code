@@ -45,10 +45,14 @@ beforeEach(() => {
   discoverAgentsMock.mockReturnValue({ agents: [agentConfig()], projectAgentsDir: null })
 })
 
-afterEach(async () => {
-  resetSubagentRuns()
+async function endChildren(): Promise<void> {
   for (const child of children) if (!child.hasExited) child.killGroup('SIGKILL')
   await Promise.all(children.splice(0).map((child) => child.exited))
+}
+
+afterEach(async () => {
+  resetSubagentRuns()
+  await endChildren()
   spawned.splice(0)
   await removeTempRoot(tmp)
 })
@@ -613,7 +617,9 @@ describe('resuming a restored run', () => {
       const broken = await restoredRun({ id: 'sa-00000004', worktree: { suffix: '0badc0d1', baseSha: '0'.repeat(40) } })
       expect(await broken.tell('x', 'go')).toContain('could not be restored')
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
+      // Windows does not remove a directory a process still works in.
+      await endChildren()
+      await removeTempRoot(dir)
     }
   })
 

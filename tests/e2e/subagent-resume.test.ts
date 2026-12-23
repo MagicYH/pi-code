@@ -9,7 +9,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, hasTmux, leftovers, PI_CLI, piEnv, SETTINGS, settle, startTui, type Workspace, workspace } from './helpers.ts'
+import { E2E_SUPPORTED, hasTmux, leftovers, PI_CLI, piEnv, SETTINGS, settle, startTui, type Workspace, widgetOnScreen, workspace } from './helpers.ts'
 
 interface Message {
   role: string
@@ -344,7 +344,7 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget after pi restart
       tmux('send-keys', '/tasks send b RECALL', 'Enter')
       expect(await settle(shows('b (general-purpose) idle — recalled', 'interrupted=yes'), 30_000), screen()).toBe(true)
       tmux('send-keys', '/tasks stop all', 'Enter')
-      expect(await settle(() => !screen().includes('subagents: 1') && !screen().includes('subagents: 2') && !screen().includes('subagents: 3'), 20_000), screen()).toBe(true)
+      expect(await settle(() => widgetOnScreen(screen()).length === 0, 20_000), screen()).toBe(true)
     } finally {
       tmux('kill-server')
     }
