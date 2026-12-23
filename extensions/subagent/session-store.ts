@@ -25,8 +25,11 @@ export function retentionDays(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 /** Remove subagent session files older than `days` under `<sessionDir>/subagents/*`, and
- * the per-parent directories that leaves empty. Errors are ignored: this is housekeeping. */
-export async function pruneSubagentSessions(sessionDir: string, days: number, now: number = Date.now()): Promise<number> {
+ * the per-parent directories that leaves empty. `keep` is the current session's directory:
+ * its subagents have just been restored and may be messaged. Errors are ignored: this is
+ * housekeeping. */
+export async function pruneSubagentSessions(sessionDir: string, days: number, options: { keep?: string; now?: number } = {}): Promise<number> {
+  const now = options.now ?? Date.now()
   const root = path.join(sessionDir, SUBAGENTS_DIR)
   const cutoff = now - days * 24 * 60 * 60 * 1000
   let removed = 0
@@ -38,6 +41,7 @@ export async function pruneSubagentSessions(sessionDir: string, days: number, no
   }
   for (const parent of parents) {
     const dir = path.join(root, parent)
+    if (options.keep !== undefined && path.resolve(options.keep) === path.resolve(dir)) continue
     let files: string[]
     try {
       files = await fs.promises.readdir(dir)

@@ -878,7 +878,7 @@ describe('subagent session store', () => {
     fs.utimesSync(path.join(old, 'a.jsonl'), stale, stale)
     fs.utimesSync(path.join(mixed, 'b.jsonl'), stale, stale)
 
-    expect(await pruneSubagentSessions(sessionDir, 30, now)).toBe(2)
+    expect(await pruneSubagentSessions(sessionDir, 30, { now })).toBe(2)
     expect(fs.existsSync(old)).toBe(false)
     expect(fs.readdirSync(mixed).sort()).toEqual(['c.jsonl', 'nested'])
   })

@@ -39,9 +39,10 @@ import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
 import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
 import { Notifier } from './notifier.ts'
 import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
-import { agentsListText, cannotResumeText, DELEGATION_INTRO, launchedText, othersText, ROUTING_GUIDE, SUBAGENT_GUIDELINES, sendResultText, statusDetailText, statusListText, unknownRunText, waitingText, widgetLines } from './registry-text.ts'
+import { agentsListText, cannotResumeText, DELEGATION_INTRO, launchedText, othersText, ROUTING_GUIDE, restoredText, SUBAGENT_GUIDELINES, sendResultText, statusDetailText, statusListText, unknownRunText, unreadText, waitingText, widgetLines } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
 import { runSingleAgent } from './run.ts'
+import { needsSnapshot, RUN_ENTRY_TYPE, replayRunEntries, restoreRun, runEntry, runSignature } from './run-log.ts'
 import { runManager, type SendResult } from './run-manager.ts'
 import { type Run, type Delivery as RunDelivery, visibleState } from './run-types.ts'
 import { pruneSubagentSessions, retentionDays, subagentSessionRoot } from './session-store.ts'
@@ -220,6 +221,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
   // question waits in the notifier until it settles (see Notifier.release).
   let parentBusy = false
   let widgetOff: (() => void) | undefined
+  let recordOff: (() => void) | undefined
   /** Show every run in the widget, or only the first few; false when none are folded away. */
   let toggleWidget: (() => boolean) | undefined
 
@@ -285,7 +287,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     const render = (): void => {
       timer = undefined
       const runs = ownRuns()
-      const active = runs.filter((run) => ['running', 'queued', 'idle', 'stopping'].includes(visibleState(run.state)))
+      const active = runs.filter((run) => ['running', 'queued', 'idle', 'interrupted', 'stopping'].includes(visibleState(run.state)))
       // Start collapsed again once nothing is folded away, or the widget goes.
       if (active.length === 0 || runs.length <= WIDGET_MAX_RUNS) expanded = false
       try {
@@ -309,7 +311,44 @@ export default function subagentExtension(pi: ExtensionAPI) {
     render()
   }
 
-  pi.on('session_start', (_event, ctx) => {
+  /** Signature of each run's latest entry in the session, by run id. */
+  let recorded = new Map<string, string>()
+
+  /** Write a run to the session, where session_start finds it after a restart. */
+  const record = (run: Run): void => {
+    if (!sessionRoot) return // a --no-session parent cannot be resumed
+    try {
+      pi.appendEntry(RUN_ENTRY_TYPE, runEntry(run, !recorded.has(run.id)))
+      recorded.set(run.id, runSignature(run))
+    } catch {
+      // This instance's session is gone, or the disk refused: the subagent works on.
+    }
+  }
+
+  const recordChanges = (): void => {
+    for (const run of ownRuns()) if (recorded.get(run.id) !== runSignature(run)) record(run)
+  }
+
+  /** Bring back the subagents this session had when it was left, and record them from here
+   * on. After /reload they never left memory, and only what the reload missed is written. */
+  const restoreRuns = (reason: string | undefined, ctx: ExtensionContext): void => {
+    recorded = new Map()
+    if (!sessionRoot || !currentSessionId) return
+    const root = sessionRoot
+    const runs = replayRunEntries(ctx.sessionManager.getEntries?.() ?? [], currentSessionId).map((entry) => restoreRun(entry, root))
+    for (const run of runs) recorded.set(run.id, runSignature(run))
+    manager.adopt(reason === 'reload' ? runs.filter((run) => !manager.runs.has(run.id)) : runs)
+    recordChanges()
+    recordOff = manager.onChange(recordChanges)
+  }
+
+  /** The session is being left: what each subagent is doing now is what coming back must
+   * show, so this comes before anything stops them. */
+  const recordLeaving = (): void => {
+    for (const run of ownRuns()) if (needsSnapshot(run) || recorded.get(run.id) !== runSignature(run)) record(run)
+  }
+
+  pi.on('session_start', (event, ctx) => {
     rosterCache = null
     registerAgentRunner(ctx)
     currentSessionId = ctx.sessionManager.getSessionId()
@@ -317,8 +356,10 @@ export default function subagentExtension(pi: ExtensionAPI) {
     nonInteractive = ctx.mode === 'print' || ctx.mode === 'json'
     parentBusy = false
     results.attach(pi, sessionHasTurns(ctx))
+    manager.setOwner(currentSessionId)
+    restoreRuns(event.reason, ctx)
     showWidget(ctx)
-    void pruneSubagentSessions(ctx.sessionManager.getSessionDir(), retentionDays()).catch(() => {})
+    void pruneSubagentSessions(ctx.sessionManager.getSessionDir(), retentionDays(), { keep: sessionRoot }).catch(() => {})
   })
 
   pi.on('agent_start', () => {
@@ -348,8 +389,11 @@ export default function subagentExtension(pi: ExtensionAPI) {
     results.detach(pi)
     widgetOff?.()
     widgetOff = undefined
+    recordOff?.()
+    recordOff = undefined
     // reload re-evaluates the extension and keeps the runs (they live in a shared slot).
     if (event.reason === 'reload') return
+    recordLeaving()
     // D-10: leaving a session stops its subagents; quitting signals every child at once.
     if (event.reason === 'quit') manager.killAll()
     else if (currentSessionId) manager.stopOwner(currentSessionId)
@@ -361,12 +405,12 @@ export default function subagentExtension(pi: ExtensionAPI) {
     const key = `${scope}\n${ctx.cwd}`
     if (rosterCache?.key !== key) rosterCache = { key, agents: discoverAgents(ctx.cwd, scope).agents }
     const { agents } = rosterCache
-    const waiting = waitingText(ownRuns())
-    if (agents.length === 0 && !waiting) return
+    const about = [waitingText(ownRuns()), restoredText(ownRuns())].filter(Boolean)
+    if (agents.length === 0 && about.length === 0) return
     const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
     const roster = agents.map((agent) => `- ${agent.name} (${agent.source}): ${line(agent.description)}`).join('\n')
     const intro = agents.length > 0 ? [`${DELEGATION_INTRO}\n\n${ROUTING_GUIDE}\n\nAvailable agents:\n${roster}`] : []
-    const text = [...intro, ...(waiting ? [waiting] : [])].join('\n\n')
+    const text = [...intro, ...about].join('\n\n')
     if (addPromptSection(event, 'subagents', text)) return
     return { systemPrompt: `${event.systemPrompt}\n\n## Subagents\n\n${text}` }
   })
@@ -393,20 +437,73 @@ export default function subagentExtension(pi: ExtensionAPI) {
     return reply(outcome === 'stopped' ? `Stopped ${run.id}. It keeps its history: subagent_message resumes it.` : `${run.id} was not running.`, [run])
   }
 
-  const send = async (ref: string, message: string, delivery: RunDelivery): Promise<ReturnType<typeof reply>> => {
+  const launchContext = (ctx: ExtensionContext, agents: AgentConfig[], owner: string): LaunchContext => {
+    const projectApproved = isProjectApprovedSilently(ctx)
+    return {
+      agents,
+      defaultCwd: ctx.cwd,
+      skillRoots: skillDirs(ctx.cwd, os.homedir(), projectApproved),
+      availableModels: ctx.modelRegistry?.getAvailable?.() ?? [],
+      projectApproved,
+      ownerSessionId: owner,
+      sessionRoot,
+    }
+  }
+
+  /** Resolve a restored run's agent again, through the same gate and the same steps as a
+   * launch, so it starts as the agent is defined and trusted now. Returns why it cannot. */
+  const prepareRestored = async (run: Run, ctx: ExtensionContext): Promise<string | undefined> => {
+    // A project agent may have been started by an explicit agentScope; the gate decides.
+    const discovery = discoverAgents(ctx.cwd, run.agentSource === 'project' || isProjectApprovedSilently(ctx) ? 'both' : 'user')
+    if (!discovery.agents.some((agent) => agent.name === run.agent)) {
+      return `agent "${run.agent}" no longer exists${run.session.file ? `; its history is in ${run.session.file}` : ''}`
+    }
+    const refusal = await checkProjectAgentGate([run.agent], undefined, discovery.agents, ctx, discovery.projectAgentsDir)
+    if (refusal) return refusal
+    const spec = await prepareLaunch({ agent: run.agent, task: run.task, name: run.name, cwd: run.cwd }, launchContext(ctx, discovery.agents, run.ownerSessionId), run)
+    if ('error' in spec) return spec.error
+    if (manager.runs.get(run.id) !== run) {
+      // The session was left meanwhile, and the run with it.
+      spec.cleanup?.()
+      return 'its session was left'
+    }
+    if (spec.worktreeRecreated) run.worktreeRecreated = true
+    manager.prepare(run, spec)
+    return undefined
+  }
+
+  /** One preparation per run, shared by messages that arrive together. */
+  const preparing = new WeakMap<Run, Promise<string | undefined>>()
+
+  const prepareOnce = (run: Run, ctx: ExtensionContext): Promise<string | undefined> => {
+    const existing = preparing.get(run)
+    if (existing !== undefined) return existing
+    const started = prepareRestored(run, ctx).finally(() => preparing.delete(run))
+    preparing.set(run, started)
+    return started
+  }
+
+  const send = async (ref: string, message: string, delivery: RunDelivery, ctx: ExtensionContext): Promise<ReturnType<typeof reply>> => {
     if (!currentSessionId) return reply('No session is active.')
+    const run = manager.find(ref, currentSessionId)
+    const unread = run?.restored ? run.unread : undefined
+    if (run?.unprepared && manager.resumable(run)) {
+      const problem = await prepareOnce(run, ctx)
+      if (problem) return reply(`${run.id} cannot be resumed: ${problem}`, [run])
+    }
     const result = await manager.send(ref, message, delivery, currentSessionId)
-    return reply(sendText(ref, result, ownRuns()), result.run ? [result.run] : [])
+    const note = result.ok && unread ? ` Note: ${unreadText(unread)}.` : ''
+    return reply(sendText(ref, result, ownRuns()) + note, result.run ? [result.run] : [])
   }
 
   /** The calls that start nothing: status, cancel, and the removed or deprecated shapes. */
-  const otherReply = async (params: SubagentParamsStatic): Promise<ReturnType<typeof reply> | undefined> => {
+  const otherReply = async (params: SubagentParamsStatic, ctx: ExtensionContext): Promise<ReturnType<typeof reply> | undefined> => {
     if (params.status !== undefined) return statusReply(params.status)
     if (params.cancel) return cancelReply(params.cancel, false)
     if (params.chain !== undefined) return reply('chain was removed: start one subagent, wait for its notification, then start the next with what it reported.')
     if (params.resume === undefined) return undefined
     if (!params.task) return reply('Pass task with resume, or use subagent_message({to, message}).')
-    return send(params.resume, params.task, 'auto')
+    return send(params.resume, params.task, 'auto', ctx)
   }
 
   const launch = async (requests: LaunchRequest[], params: SubagentParamsStatic, ctx: ExtensionContext, owner: string): Promise<ReturnType<typeof reply>> => {
@@ -417,17 +514,8 @@ export default function subagentExtension(pi: ExtensionAPI) {
     const refusal = await checkProjectAgentGate(agentNames, params.confirmProjectAgents, discovery.agents, ctx, discovery.projectAgentsDir)
     if (refusal) return reply(refusal)
 
-    // Read after the gate so an approval just granted there counts.
-    const projectApproved = isProjectApprovedSilently(ctx)
-    const context: LaunchContext = {
-      agents: discovery.agents,
-      defaultCwd: ctx.cwd,
-      skillRoots: skillDirs(ctx.cwd, os.homedir(), projectApproved),
-      availableModels: ctx.modelRegistry?.getAvailable?.() ?? [],
-      projectApproved,
-      ownerSessionId: owner,
-      sessionRoot,
-    }
+    // Built after the gate so an approval just granted there counts.
+    const context = launchContext(ctx, discovery.agents, owner)
     const lines: string[] = []
     const started: Run[] = []
     for (const request of requests) {
@@ -461,7 +549,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (process.env.PI_CODE_SUBAGENT) return reply('Nested subagent runs are not allowed: this session is already a subagent.')
-      const other = await otherReply(params)
+      const other = await otherReply(params, ctx)
       if (other) return other
       const requests = launchRequests(params)
       if (typeof requests === 'string') return reply(requests)
@@ -494,8 +582,8 @@ export default function subagentExtension(pi: ExtensionAPI) {
     promptSnippet: 'Answer, correct or give follow-up work to a subagent you started',
     parameters: SubagentMessageParams,
 
-    async execute(_toolCallId, params) {
-      return send(params.to, params.message, params.delivery ?? 'auto')
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      return send(params.to, params.message, params.delivery ?? 'auto', ctx)
     },
 
     renderCall(args, theme) {
@@ -526,7 +614,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
           ctx.ui.notify('Usage: /tasks send <id|name> <message>', 'warning')
           return
         }
-        const result = await send(ref, rest.join(' '), 'auto')
+        const result = await send(ref, rest.join(' '), 'auto', ctx)
         ctx.ui.notify(result.content[0].text, 'info')
         return
       }

@@ -20,9 +20,10 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 
 | File | What it is |
 |---|---|
-| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`; also answers pi's compaction summary request |
+| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`) |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
+| [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
@@ -39,6 +40,20 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | runs several subagents from one call and waits for all of them | `PARALLEL` | Two runs from one `tasks` call; `pi -p` waits for both results. |
 | records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules, lists `subagent` in its tool list, and has the rules on when to delegate. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
 | cancels a working subagent and ends its tool processes | `CANCEL` | `cancel` stops a run inside a 47 s bash command. The parent exits promptly. The command's processes are gone. |
+
+### `subagent-resume.test.ts` (RPC parent, and the TUI through tmux)
+
+Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting for an answer.
+
+| Case | Script | Checks |
+|---|---|---|
+| lists the three subagents it had and resumes each from its history | `TRIO` | After quit and `pi -c`, `status` lists the same ids as idle, interrupted and needs input, and the system prompt names them as restored. A message to each, by name or id, is answered from its history; only b is told it was interrupted. No new session files. A second restart shows all three idle. No leftover processes. |
+| restores the same after the main process was killed | `TRIO` | The same list after `SIGKILL` of the parent; the lock it left behind does not stop b from resuming. No leftover processes. |
+| brings them back when the session is left and returned to at once, and gives a clone none | `TRIO` | `new_session` then `switch_session` back lists all three, and b resumes while its old process may still be exiting. A cloned session has no subagents. No leftover processes. |
+| does not let a second pi on the same session take over a live subagent | `TRIO` | The second pi lists them, and a message to a is refused as in use by another pi process; once the first has quit it is accepted. No leftover processes. |
+| leaves the session usable without pi-code, and lists the subagents again once it is back | `TRIO` | With pi-code removed from `settings.json`, the session loads with the same messages, none of them a `subagent-run` record, and answers a prompt; the records stay in the file. With it back, `/tasks` lists the three; the model has the tools again with `--tools +subagent,+subagent_message` (pi keeps tools a session dropped inactive), and b resumes. No leftover processes. |
+| does not keep a headless run waiting for an interrupted subagent, or lose them to a rewound branch | `TRIO` | `pi -c -p` answers and exits. With the session's leaf moved back to its first message, as `/tree` does, all three are still listed. No leftover processes. |
+| shows the three subagents again without starting any, and /tasks send resumes one | `TRIO` (TUI) | After `/quit` and `pi -c` the widget shows the three with their states, and no child process exists. `/tasks send b` resumes it. `/tasks stop all` clears the widget. No leftover processes. |
 
 ### `questions.test.ts` (RPC parent)
 

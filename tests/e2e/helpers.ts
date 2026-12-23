@@ -91,9 +91,9 @@ export function hasTmux(): boolean {
 let socketCount = 0
 
 /** Interactive pi in a tmux server of its own, started with the workspace env (plus
- * `extra`) so pi inherits it. Each call gets its own server, so a test never touches the
+ * `extra`) so pi inherits it, with `args` added to its command line. Each call gets its own server, so a test never touches the
  * developer's tmux sessions; kill it with `tmux('kill-server')`. */
-export function startTui(ws: Workspace, extra: Record<string, string> = {}) {
+export function startTui(ws: Workspace, extra: Record<string, string> = {}, args: string[] = []) {
   const socket = `pi-code-e2e-${process.pid}-${socketCount++}`
   const tmux = (...args: string[]): string => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8', env: piEnv(ws, extra) })
   const screen = (): string => tmux('capture-pane', '-p')
@@ -103,6 +103,6 @@ export function startTui(ws: Workspace, extra: Record<string, string> = {}) {
       const now = screen()
       return texts.every((text) => now.includes(text))
     }
-  tmux('new-session', '-d', '-x', '140', '-y', '45', '-c', ws.project, process.execPath, PI_CLI, '--model', 'faux/faux-1')
+  tmux('new-session', '-d', '-x', '140', '-y', '45', '-c', ws.project, process.execPath, PI_CLI, '--model', 'faux/faux-1', ...args)
   return { tmux, screen, shows }
 }

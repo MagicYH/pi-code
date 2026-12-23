@@ -26,6 +26,12 @@
  *             own system prompt, then report its answer
  *   ATTACH    read sub/notes.txt, then count the marks and pointers the read's result
  *             carries, which is where memory attached on a file touch lands (ATTACH a=1 pointers=2)
+ *   TRIO      start three subagents in one call: QUICK a (ends idle), LONG b (stays busy) and
+ *             WORK c (ends asking a question), and leave c's question open. Later prompts in
+ *             the same session: `LIST` calls status; `TELL <to> <message>` sends a message;
+ *             `SEE` answers with what the system prompt says of restored subagents
+ *             (SEES restored=yes interrupted=b idle=a asking=c). Notices are answered with
+ *             the finals they carry (GOT <<...>>)
  *   IDLE      answer `IDLE READY <n>` (n counts the IDLE prompts so far) with a few thousand
  *             characters of filler, so the context has something to compact
  *
@@ -33,11 +39,14 @@
  * `IDLE SUMMARY`; when the conversation holds `SLOWSUM` the answer takes eight seconds,
  * so a test can act while the compaction runs.
  *
+ * A subagent told RECALL answers with the first task in its history and whether it was told
+ * it had been interrupted.
+ *
  * A subagent's final answer starts with "final:" and, for ASK, records which tools and
  * prompt note the child was given, so the test can check its isolation. A QUICK answer
  * ends with a SUMMARY line that says whether the child was asked to write one.
  */
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai'
 
 type ToolArgs = Parameters<typeof fauxToolCall>[1]
 
@@ -74,10 +83,22 @@ const systemText = (context: Context): string =>
     .map((message) => [textOf(message), ...Object.values(message.sections ?? {})].join('\n'))
     .join('\n')
 
+/** One section of the system prompt as it stands now. pi records each change as a further
+ * system message, null for a section that went away, so the history also holds old ones. */
+const currentSection = (context: Context, name: string): string => {
+  let text = ''
+  for (const message of context.messages) if (message.role === 'system' && message.sections && name in message.sections) text = message.sections[name] ?? ''
+  return text
+}
+
 function child(context: Context) {
   const last = context.messages.at(-1)
   const text = textOf(last)
   if (last?.role === 'toolResult') return fauxAssistantMessage('Need a decision.\nNEEDS_INPUT: which color?')
+  if (text.includes('RECALL')) {
+    const task = textOf(context.messages.find((message) => message.role === 'user')).replace(/\s+/g, ' ')
+    return fauxAssistantMessage(`final: recalled [${task.slice(0, 40)}] interrupted=${yesNo(text.includes('the main process exited while you were working'))}\nSUMMARY: recalled`)
+  }
   if (text.includes('ANSWER')) {
     const tools = toolNames(context)
     const system = systemText(context)
@@ -117,6 +138,7 @@ function orchestrator(context: Context) {
   const last = messages.at(-1)
   const text = textOf(last)
 
+  if (first.includes('TRIO')) return trio(context)
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
   if (first.includes('TODO')) return todoScript(context)
@@ -131,6 +153,31 @@ function orchestrator(context: Context) {
   }
   const call = FIRST_CALL.find(([keyword]) => first.includes(keyword))?.[1] ?? { agent: 'general-purpose', task: 'WORK please', name: 'w1' }
   return fauxAssistantMessage([fauxToolCall('subagent', call)])
+}
+
+/** TRIO: three subagents in three states, then whatever the last prompt asks. A notice can
+ * reach the model in the same request as a prompt or a tool result, so all of what is new
+ * since its last answer is answered. */
+function trio(context: Context) {
+  const isNotice = (text: string): boolean => text.includes('<subagent-notification>')
+  const fresh = context.messages.slice(context.messages.map((message) => message.role).lastIndexOf('assistant') + 1)
+  const said = fresh.flatMap((message) => {
+    const text = textOf(message)
+    if (message.role === 'toolResult') return [`RESULT ${text}`]
+    return message.role === 'user' && isNotice(text) ? [`GOT <<${(text.match(/final: [^\n]*/g) ?? []).join(' | ')}>>`] : []
+  })
+  const prompt = fresh.filter((message) => message.role === 'user' && !isNotice(textOf(message))).at(-1)
+  if (!prompt) return fauxAssistantMessage(said.join('\n'))
+  const text = textOf(prompt)
+  if (text.includes('SEE')) {
+    const system = currentSection(context, 'subagents')
+    const names = (pattern: RegExp): string => [...system.matchAll(pattern)].map((match) => match[1]).join(',') || 'none'
+    return fauxAssistantMessage([...said, `SEES restored=${yesNo(system.includes('Restored from before'))} interrupted=${names(/\((\w+), general-purpose\) interrupted/g)} idle=${names(/\((\w+), general-purpose\) idle/g)} asking=${names(/\((\w+), general-purpose\) asks:/g)}`].join('\n'))
+  }
+  const tell = /TELL (\S+) (.*)/.exec(text)
+  const start = { tasks: [quick('one', 'a'), { agent: 'general-purpose', task: 'LONG job', name: 'b' }, { agent: 'general-purpose', task: 'WORK please', name: 'c' }] }
+  const call = tell ? fauxToolCall('subagent_message', { to: tell[1], message: tell[2] }) : fauxToolCall('subagent', text.includes('LIST') ? { status: true } : start)
+  return fauxAssistantMessage([...(said.length > 0 ? [fauxText(said.join('\n'))] : []), call])
 }
 
 /** ROUTE: two unrelated pieces of work, so two subagents; then a status listing. */

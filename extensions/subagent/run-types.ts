@@ -9,11 +9,13 @@ import type { RpcChild } from './rpc-child.ts'
 import type { UsageStats } from './types.ts'
 import type { AgentWorktree } from './worktree.ts'
 
-/** The internal state. The model sees a coarser one, see visibleState(). */
-export type RunState = 'queued' | 'starting' | 'running' | 'idle' | 'closing' | 'parked' | 'stopping' | 'stopped' | 'crashed'
+/** The internal state. The model sees a coarser one, see visibleState(). `interrupted` is
+ * only reached by restoring a run whose session was left before it finished
+ * (docs/specs/subagent-resume.md §4.1). */
+export type RunState = 'queued' | 'starting' | 'running' | 'idle' | 'closing' | 'parked' | 'interrupted' | 'stopping' | 'stopped' | 'crashed'
 
 /** What the model is shown: closing and parked are resource details it must not manage. */
-export type VisibleState = 'queued' | 'running' | 'idle' | 'stopping' | 'stopped' | 'failed'
+export type VisibleState = 'queued' | 'running' | 'idle' | 'interrupted' | 'stopping' | 'stopped' | 'failed'
 
 export type SegmentOutcome = 'completed' | 'error' | 'partial' | 'aborted'
 
@@ -98,7 +100,22 @@ export interface Run {
   task: string
   ownerSessionId: string
   state: RunState
+  /** The directory it was asked to work in; spawn.cwd is its worktree when it has one. */
+  cwd: string
   spawn: SpawnSpec
+  /** Restored from the session's record: `spawn` is a placeholder until the agent
+   * definition has been resolved again (index.ts does, before the first message). */
+  unprepared?: boolean
+  /** Restored and not messaged or stopped since, so the orchestrator is told about it. */
+  restored?: boolean
+  /** Its last work was cut off by pi exiting: the next prompt to its session says so. */
+  wasInterrupted?: boolean
+  /** Messages that may not have reached it before the session was left. */
+  unread?: number
+  /** Its worktree had to be recreated from its branch; the next prompt says so. */
+  worktreeRecreated?: boolean
+  /** Messages taken for a prompt that has not been accepted yet. */
+  handshaking?: number
   /** `file` is filled in by the first handshake. */
   session: { id: string; dir: string; file?: string }
   child?: RpcChild
@@ -146,6 +163,8 @@ export function visibleState(state: RunState): VisibleState {
     case 'closing':
     case 'parked':
       return 'idle'
+    case 'interrupted':
+      return 'interrupted'
     case 'stopping':
       return 'stopping'
     case 'stopped':

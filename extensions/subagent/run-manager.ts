@@ -18,6 +18,8 @@ import { taskWithStartContext } from './child.ts'
 import { hasDescendants } from './descendants.ts'
 import { RpcChild, type RpcChildOptions, type RpcEvent } from './rpc-child.ts'
 import { foldEvent, needsInputOf, oneLine, pushActivity, pushWork, summaryOf } from './run-events.ts'
+import { acquireLock, lockFile, lockHolder, releaseLock } from './run-lock.ts'
+import { freshSessionId } from './run-log.ts'
 import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunState, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
 import type { AgentWorktree } from './worktree.ts'
 
@@ -77,6 +79,8 @@ export interface LaunchSpec {
   task: string
   name?: string
   ownerSessionId: string
+  /** The directory asked for, when it is not spawn.cwd (a worktree). */
+  cwd?: string
   spawn: SpawnSpec
   sessionDir: string
   worktree?: AgentWorktree
@@ -88,12 +92,17 @@ export type SendResult = { ok: true; run: Run; outcome: SendOutcome } | { ok: fa
 
 export const MESSAGE_PREFIX = '[Message from the orchestrating agent]'
 
+/** Opens the prompt that resumes a subagent pi exited on: a killed process leaves no trace
+ * of the interruption in its history. */
+export const INTERRUPTED_NOTE = '[Note: the main process exited while you were working, and you were stopped mid-turn. A command in flight may or may not have finished. Check the current state before repeating anything with side effects.]'
+export const WORKTREE_NOTE = '[Note: your worktree was recreated from its branch; any uncommitted changes were lost.]'
+
 /** States in which a run holds a slot. */
 const LIVE_STATES: ReadonlySet<RunState> = new Set(['starting', 'running', 'idle', 'closing', 'stopping'])
 /** States that count as background work still in progress (Claude's idle_prompt hold). */
 const ACTIVE_STATES: ReadonlySet<RunState> = new Set(['queued', 'starting', 'running', 'stopping'])
 /** States a run can be dropped from the registry in. */
-const RESTING_STATES: ReadonlySet<RunState> = new Set(['parked', 'stopped', 'crashed'])
+const RESTING_STATES: ReadonlySet<RunState> = new Set(['parked', 'interrupted', 'stopped', 'crashed'])
 
 const PING_PONG_FIRST = 20
 const PING_PONG_EVERY = 10
@@ -129,9 +138,15 @@ function workResultText(summary: string | undefined, needsInput: string | undefi
   return summary ? `${summary} — asks: ${needsInput}` : `asks: ${needsInput}`
 }
 
+const inUseText = (pid?: number): string => `it is in use by another pi process${pid === undefined ? '' : ` (pid ${pid})`}; use it there, or close that session first`
+
 export class RunManager {
   readonly runs = new Map<string, Run>()
   readonly waitQueue: string[] = []
+  /** Children still exiting whose run has been replaced by a restored one, by run id. */
+  private readonly leaving = new Map<string, Promise<unknown>>()
+  /** The session on screen: what other sessions left behind is dropped once it rests. */
+  private currentOwner: string | undefined
   /** Segment notices still waiting on their context figure, per run id. */
   private readonly noticesInFlight = new Map<string, number>()
   private deps: ManagerDeps
@@ -179,7 +194,7 @@ export class RunManager {
 
   /** Runs holding a slot. */
   live(): number {
-    let count = 0
+    let count = this.leaving.size
     for (const run of this.runs.values()) if (LIVE_STATES.has(run.state) || run.child) count++
     return count
   }
@@ -212,7 +227,8 @@ export class RunManager {
   /** Whether a crashed run can be brought back (P-2). */
   resumable(run: Run): boolean {
     if (run.state !== 'crashed') return true
-    return Boolean(run.session.file && fs.existsSync(run.session.file) && fs.existsSync(run.spawn.cwd))
+    // An unprepared run's worktree may have to be brought back first.
+    return Boolean(run.session.file && fs.existsSync(run.session.file) && (run.unprepared || fs.existsSync(run.spawn.cwd)))
   }
 
   async contextPercent(run: Run): Promise<number | undefined> {
@@ -241,8 +257,9 @@ export class RunManager {
       task: spec.task,
       ownerSessionId: spec.ownerSessionId,
       state: 'queued',
+      cwd: spec.cwd ?? spec.spawn.cwd,
       spawn: spec.spawn,
-      session: { id: `pi-code-${id}-${randomUUID().slice(0, 8)}`, dir: spec.sessionDir },
+      session: { id: freshSessionId(id), dir: spec.sessionDir },
       generation: 0,
       pending: [{ text: spec.task, delivery: 'auto', receivedAt: now, isTask: true }],
       usage: emptyUsage(),
@@ -262,6 +279,54 @@ export class RunManager {
     this.requestSlot(run)
     this.changed()
     return run
+  }
+
+  // ---------------------------------------------------------------------------
+  // Restore (docs/specs/subagent-resume.md)
+  // ---------------------------------------------------------------------------
+
+  /** The session now on screen. */
+  setOwner(owner: string): void {
+    this.currentOwner = owner
+    this.prune()
+  }
+
+  /** Take in runs restored from a session's record. One still in memory (its session was
+   * left moments ago) is replaced: its record says what it was doing, the run itself only
+   * that it was stopped. Its child may still be exiting, so a restart waits for that. */
+  adopt(runs: ReadonlyArray<Run>): void {
+    for (const run of runs) {
+      const previous = this.runs.get(run.id)
+      if (previous) {
+        this.leaveIdle(previous)
+        this.removeFromQueue(previous)
+        run.cleanup = previous.cleanup
+        previous.cleanup = undefined
+        if (previous.child && !previous.child.hasExited) {
+          const gone = previous.child.shutdown(this.config.shutdown).then(() => {
+            if (this.leaving.get(run.id) === gone) this.leaving.delete(run.id)
+            this.pump()
+          })
+          this.leaving.set(run.id, gone)
+        }
+      }
+      this.runs.set(run.id, run)
+    }
+    this.prune()
+    this.changed()
+  }
+
+  /** Give a restored run what it needs to start a process again. */
+  prepare(run: Run, spec: Pick<LaunchSpec, 'agentSource' | 'spawn' | 'worktree' | 'cleanup'>): void {
+    const previous = run.cleanup
+    run.cleanup = () => {
+      previous?.()
+      spec.cleanup?.()
+    }
+    run.agentSource = spec.agentSource
+    run.spawn = spec.spawn
+    run.worktree = spec.worktree
+    run.unprepared = undefined
   }
 
   // ---------------------------------------------------------------------------
@@ -297,13 +362,17 @@ export class RunManager {
     void this.beginClose(candidates[0], 'capacity') // I-4
   }
 
-  /** P-5: resting runs beyond the retention count leave the registry, oldest first. */
+  /** P-5: a session's resting runs beyond the retention count leave the registry, oldest
+   * first. So do all of a session that is no longer on screen: coming back restores them
+   * from its record. */
   private prune(): void {
     const resting = [...this.runs.values()].filter((run) => RESTING_STATES.has(run.state) && !run.child)
-    const excess = resting.length - this.config.retain
-    if (excess <= 0) return
-    resting.sort((a, b) => a.lastActiveAt - b.lastActiveAt)
-    for (const run of resting.slice(0, excess)) this.forget(run)
+    for (const owner of new Set(resting.map((run) => run.ownerSessionId))) {
+      const mine = resting.filter((run) => run.ownerSessionId === owner).sort((a, b) => a.lastActiveAt - b.lastActiveAt)
+      const left = this.currentOwner !== undefined && owner !== this.currentOwner
+      const excess = left ? mine.length : mine.length - this.config.retain
+      for (const run of mine.slice(0, Math.max(0, excess))) this.forget(run)
+    }
   }
 
   private forget(run: Run): void {
@@ -346,8 +415,26 @@ export class RunManager {
     }
   }
 
+  /** A child that got as far as naming its session file but never a prompt leaves no file:
+   * there is no history to resume, so the run starts over under a new session id. */
+  private dropEmptySession(run: Run): void {
+    if (run.usage.turns > 0 || run.session.file === undefined || fs.existsSync(run.session.file)) return
+    run.session = { id: freshSessionId(run.id), dir: run.session.dir }
+  }
+
+  /** The child of an earlier start is gone and no other process has the session open, or
+   * why it cannot be opened. */
+  private async sessionFree(run: Run, earlier: RpcChild | undefined): Promise<string | undefined> {
+    await Promise.all([this.leaving.get(run.id), earlier && !earlier.hasExited ? earlier.shutdown(this.config.shutdown) : undefined])
+    const holder = await lockHolder(lockFile(run.session.dir, run.id))
+    return holder === undefined ? undefined : inUseText(holder)
+  }
+
   private async startChild(run: Run): Promise<void> {
+    this.dropEmptySession(run)
     const rebuild = run.session.file !== undefined
+    const earlier = run.child
+    run.child = undefined
     const gen = ++run.generation
     run.state = 'starting'
     run.error = undefined
@@ -360,10 +447,17 @@ export class RunManager {
       this.crash(run, 'its working directory no longer exists')
       return
     }
+    const busy = await this.sessionFree(run, earlier)
+    if (!stillStarting()) return
+    if (busy) {
+      this.crash(run, busy)
+      return
+    }
     this.ensurePromptFile(run)
     const contexts = await this.deps.startHooks(run.agent, run.id)
     if (!stillStarting()) return
 
+    const lock = lockFile(run.session.dir, run.id)
     const sessionArgs = rebuild ? ['--session', run.session.file as string] : ['--session-id', run.session.id, '--session-dir', run.session.dir]
     const child = this.deps.spawn({
       command: run.spawn.command,
@@ -371,7 +465,10 @@ export class RunManager {
       cwd: run.spawn.cwd,
       env: { ...process.env, ...run.spawn.env, PI_CODE_SUBAGENT: '1' },
       onEvent: (event) => this.onEvent(run, gen, event),
-      onExit: (info) => this.onExit(run, gen, info.code, info.signal, info.stderrTail),
+      onExit: (info) => {
+        if (!('error' in child)) releaseLock(lock, child.pid)
+        this.onExit(run, gen, info.code, info.signal, info.stderrTail)
+      },
     })
     if ('error' in child) {
       this.crash(run, `could not start: ${child.error.message}`) // S-2
@@ -381,6 +478,9 @@ export class RunManager {
     pushActivity(run, { kind: 'lifecycle', text: rebuild ? 'process rebuilt from its session' : 'process started' }, this.deps.now())
 
     const taken = run.pending.splice(0)
+    // An interrupted run that never got its task: a message alone would make no sense to it.
+    if (!rebuild && run.wasInterrupted && run.task && !taken.some((m) => m.isTask)) taken.unshift({ text: run.task, delivery: 'auto', receivedAt: run.createdAt, isTask: true })
+    run.handshaking = taken.filter((m) => !m.isTask).length
     try {
       const state = await child.call<{ sessionFile?: string; messageCount?: number }>({ type: 'get_state' }, this.config.timeouts.getState)
       if (!stillStarting()) return
@@ -392,11 +492,21 @@ export class RunManager {
       } else if (state?.sessionFile) {
         run.session.file = state.sessionFile
       }
+      const locked = await acquireLock(lock, child.pid)
+      if (!stillStarting()) {
+        // Stopped meanwhile; an exit that came first had no lock to release.
+        if (locked && child.hasExited) releaseLock(lock, child.pid)
+        return
+      }
+      if (!locked) {
+        this.crash(run, inUseText())
+        return
+      }
       // No set_steering_mode: pi saves it to the user's global settings.json, which would
       // change the user's own sessions and race with other children reading that file.
-      if (!stillStarting()) return
       const messages = composePending(taken)
-      const first = taken.some((m) => m.isTask) ? taskWithStartContext(messages, contexts) : [contexts.filter(Boolean).join('\n'), messages].filter(Boolean).join('\n\n')
+      const notes = [rebuild && run.wasInterrupted ? INTERRUPTED_NOTE : '', run.worktreeRecreated ? WORKTREE_NOTE : '']
+      const first = taken.some((m) => m.isTask) ? taskWithStartContext(messages, contexts) : [contexts.filter(Boolean).join('\n'), ...notes, messages].filter(Boolean).join('\n\n')
       // S-1: running from the moment the prompt goes out. The child's whole turn can reach
       // us in the same read as the prompt's reply, and its agent_settled must find a
       // running run with a segment, or the result would be dropped as a stray settle.
@@ -406,6 +516,9 @@ export class RunManager {
       this.changed()
       const accepted = await child.call<{ disposition?: string }>({ type: 'prompt', message: first, streamingBehavior: 'steer' }, this.config.timeouts.prompt)
       if (run.generation !== gen) return
+      run.handshaking = undefined
+      run.wasInterrupted = undefined
+      run.worktreeRecreated = undefined
       if (accepted?.disposition === 'handled' && run.state === 'running') {
         this.crash(run, 'the child handled the task as a command instead of starting work') // S-2
         return
@@ -678,11 +791,23 @@ export class RunManager {
     }
   }
 
+  /** Why another process keeps a resting run from starting, said to the sender rather than
+   * as a failure later (startChild checks again). Its own child still exiting is waited for. */
+  private async usedElsewhere(run: Run): Promise<string | undefined> {
+    if (!RESTING_STATES.has(run.state) || this.leaving.has(run.id)) return undefined
+    const holder = await lockHolder(lockFile(run.session.dir, run.id))
+    return holder === undefined || run.child ? undefined : inUseText(holder)
+  }
+
   async send(ref: string, text: string, delivery: Delivery, owner?: string): Promise<SendResult> {
     const run = this.find(ref, owner)
     if (!run) return { ok: false, error: 'unknown' }
     const message: PendingMessage = { text, delivery, receivedAt: this.deps.now() }
     if (run.state === 'crashed' && !this.resumable(run)) return { ok: false, run, error: run.error ?? 'it failed' } // P-3
+    const busy = await this.usedElsewhere(run)
+    if (busy) return { ok: false, run, error: busy }
+    run.restored = undefined
+    run.unread = undefined
     run.messagesReceived++
     pushWork(run, { at: message.receivedAt, kind: 'message', text, delivery })
     switch (run.state) {
@@ -694,6 +819,7 @@ export class RunManager {
         this.changed()
         return { ok: true, run, outcome: 'queued' }
       case 'parked':
+      case 'interrupted':
       case 'stopped':
       case 'crashed':
         run.pending.push(message) // P-1, P-2
@@ -745,6 +871,7 @@ export class RunManager {
     } catch (error) {
       return { ok: false, run, error: `the message could not be delivered: ${errorMessage(error)}` }
     }
+    this.changed()
     return { ok: true, run, outcome: followUp ? 'queued_follow_up' : 'steered' }
   }
 
@@ -754,12 +881,15 @@ export class RunManager {
 
   /** Stop one run. Resolves once its process is gone. */
   async stop(run: Run, reason: 'stop' | 'session-end' = 'stop', opts: { userInitiated?: boolean } = {}): Promise<'stopped' | 'not-running'> {
+    run.restored = undefined
+    run.handshaking = undefined
     const notifyUser = (): void => {
       if (opts.userInitiated) this.deps.notify({ kind: 'user-stop', run })
     }
     switch (run.state) {
       case 'queued':
       case 'parked':
+      case 'interrupted':
         // Q-3, Q-4, P-4
         this.removeFromQueue(run)
         run.pending = []
@@ -844,6 +974,8 @@ export class RunManager {
     for (const run of this.runs.values()) this.leaveIdle(run)
     this.runs.clear()
     this.waitQueue.splice(0)
+    this.leaving.clear()
+    this.currentOwner = undefined
     this.noticesInFlight.clear()
   }
 }
