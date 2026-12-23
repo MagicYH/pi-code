@@ -1,0 +1,631 @@
+{
+  "label": "release-2.2.2-toolkit-0.5.0",
+  "date": "2026-12-23",
+  "commit": "3ce71b13c7d562b333de103ca4dc35faa49ce017",
+  "pluginVersion": "2.2.2",
+  "pluginSource": "npm",
+  "piVersion": "1.11.0",
+  "model": "DeepSeek-V4.1-Flash-1214[1m]",
+  "timeoutSeconds": 900,
+  "runs": [
+    {
+      "case": "explore-flow",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 19,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 9,
+          "read": 10
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 189471,
+          "output": 5503,
+          "cacheRead": 978304,
+          "cacheWrite": 0,
+          "total": 1173278,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 226161,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "explore-flow",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 18,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 10,
+          "read": 8
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 164601,
+          "output": 4961,
+          "cacheRead": 786816,
+          "cacheWrite": 0,
+          "total": 956378,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 145860,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "explore-flow",
+      "repeat": 3,
+      "status": "ok",
+      "delegated": true,
+      "coordinated": false,
+      "passed": false,
+      "correct": false,
+      "problems": [
+        "fewer than 4 valid file:line references",
+        "running the hook (hooks/decisions.ts, hooks/runners.ts) is missing",
+        "the tool_call event or the block result is missing"
+      ],
+      "metrics": {
+        "launches": 1,
+        "agentTypes": {
+          "Explore": 1
+        },
+        "mainWorkCalls": 24,
+        "mainWorkCallsBeforeLaunch": 2,
+        "mainTools": {
+          "bash": 13,
+          "grep": 3,
+          "read": 8
+        },
+        "childWorkCalls": 36,
+        "mainShare": 0.4,
+        "mainUsage": {
+          "input": 219323,
+          "output": 7022,
+          "cacheRead": 1060608,
+          "cacheWrite": 0,
+          "total": 1286953,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 192426,
+          "output": 9848,
+          "cacheRead": 879616,
+          "cacheWrite": 0,
+          "total": 1081890,
+          "cost": 0
+        },
+        "durationMs": 259629,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "independent-topics",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 13,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 11,
+          "read": 2
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 135941,
+          "output": 2721,
+          "cacheRead": 472448,
+          "cacheWrite": 0,
+          "total": 611110,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 152781,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "independent-topics",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 17,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 9,
+          "read": 8
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 85590,
+          "output": 4669,
+          "cacheRead": 394752,
+          "cacheWrite": 0,
+          "total": 485011,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 98749,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "independent-topics",
+      "repeat": 3,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 8,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 5,
+          "read": 3
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 114620,
+          "output": 3281,
+          "cacheRead": 209792,
+          "cacheWrite": 0,
+          "total": 327693,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 103935,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "implement-script",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 9,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 5,
+          "write": 2,
+          "edit": 2
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 90262,
+          "output": 3602,
+          "cacheRead": 322432,
+          "cacheWrite": 0,
+          "total": 416296,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 123800,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "implement-script",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 12,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 8,
+          "write": 2,
+          "edit": 2
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 96422,
+          "output": 4246,
+          "cacheRead": 459136,
+          "cacheWrite": 0,
+          "total": 559804,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 126475,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "implement-script",
+      "repeat": 3,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 14,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 10,
+          "write": 2,
+          "edit": 2
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 99163,
+          "output": 4496,
+          "cacheRead": 423168,
+          "cacheWrite": 0,
+          "total": 526827,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 120987,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "history-review",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 21,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 21
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 153613,
+          "output": 18265,
+          "cacheRead": 815360,
+          "cacheWrite": 0,
+          "total": 987238,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 245124,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "history-review",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 24,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 24
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 204575,
+          "output": 20874,
+          "cacheRead": 1412736,
+          "cacheWrite": 0,
+          "total": 1638185,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 369789,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "history-review",
+      "repeat": 3,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 6,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 6
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 108306,
+          "output": 2810,
+          "cacheRead": 203264,
+          "cacheWrite": 0,
+          "total": 314380,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 70091,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "trivial-lookup",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": null,
+      "passed": true,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 1,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 1
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 24083,
+          "output": 70,
+          "cacheRead": 51840,
+          "cacheWrite": 0,
+          "total": 75993,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 27545,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "trivial-lookup",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": null,
+      "passed": true,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 1,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "bash": 1
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 24129,
+          "output": 130,
+          "cacheRead": 51840,
+          "cacheWrite": 0,
+          "total": 76099,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 24837,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "trivial-lookup",
+      "repeat": 3,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": null,
+      "passed": true,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 1,
+        "mainWorkCallsBeforeLaunch": null,
+        "mainTools": {
+          "grep": 1
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 48055,
+          "output": 97,
+          "cacheRead": 27904,
+          "cacheWrite": 0,
+          "total": 76056,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 19710,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    }
+  ]
+}

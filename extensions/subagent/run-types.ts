@@ -1,5 +1,5 @@
 /**
- * The data model of an asynchronous subagent run (docs/specs/subagent-messaging.md §4).
+ * The data model of an asynchronous subagent run (docs/wiki/subagents/messaging-design.md §4).
  * Types only, shared by the run manager, the event folding, the notifier and the text
  * the tools return.
  */
@@ -119,6 +119,13 @@ export interface Run {
   remindedAt: number
   createdAt: number
   lastActiveAt: number
+  /** When its child last sent anything, or it was last given work. A running subagent
+   * whose time here stops moving is stuck, or in one long silent step. */
+  lastEventAt: number
+  /** The orchestrator was told it went quiet, and nothing has been heard since. */
+  stalled?: boolean
+  /** The end of what it is thinking, or thought last. */
+  thinkingTail: string
   idleTimer?: NodeJS.Timeout
   closeReason?: CloseReason
   /** Whether the child had processes of its own when it went idle; undefined if unknown. */

@@ -14,6 +14,10 @@ Skip this only when it truly cannot be done, for example when the tests need a h
 
 `scripts/e2e.sh` and `scripts/e2e-full.sh` drive the real pi TUI against a working model. They are optional unless the change needs a real model.
 
+## Documentation
+
+[`docs/wiki/INDEX.md`](docs/wiki/INDEX.md) lists every document. New documents go in `docs/wiki/`; the ones that came from upstream stay in `docs/` and `docs/specs/`. A change that adds, renames or removes a document updates the index in the same change. [`docs/wiki/wiki-structure.md`](docs/wiki/wiki-structure.md) has the rules.
+
 ## Version numbers
 
 A release bumps only the third number, the patch version (2.2.0 to 2.2.1), even for a new feature. Raise the minor or major version only when the user explicitly asks for it. A release changes the version in `package.json` and `package-lock.json` (`npm version <x.y.z> --no-git-tag-version`) in a commit of its own titled `Release <x.y.z>`.

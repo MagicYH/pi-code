@@ -1,0 +1,14 @@
+# Wiki log
+
+Append only, newest last.
+
+## [2026-12-23] reshape | Create the wiki for this fork's own documents
+
+- Moved `docs/specs/subagent-messaging.md` to `subagents/messaging-design.md`, and `docs/specs/context-dedup.md` and `docs/specs/idle-compaction.md` to `design/`. Content unchanged apart from links and the date.
+- Left the 19 upstream documents in place and listed them in the root index.
+- Created `wiki-structure.md`.
+
+## [2026-12-23] ingest | Delegation decisions
+
+- Created `subagents/delegation-decisions.md`. Evidence: ten rounds of the delegation eval in `raw/delegation-eval/`.
+- Open: delegating stays at about 60% whatever the wording, and is two to three times slower than the main agent doing the work.

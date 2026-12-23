@@ -1,3 +1,7 @@
+---
+last_updated: 2026-12-23
+---
+
 # Deliver repeated memory once, and report what is loaded
 
 ## Problem and outcome
@@ -16,7 +20,7 @@ Every memory file is compared with every other, whatever its name: `AGENTS.md`, 
 
 ## The pass
 
-[`extensions/internal/context-dedup.ts`](../../extensions/internal/context-dedup.ts) walks the list backwards, so it removes a unit only when a later file has it.
+[`extensions/internal/context-dedup.ts`](../../../extensions/internal/context-dedup.ts) walks the list backwards, so it removes a unit only when a later file has it.
 
 **Why the last copy.** Context files run from the most general to the most specific, and where they disagree the later one wins. With versions X, X', X of a section at three levels, dropping the third X would leave X' as the last word. Dropping the first X leaves X', X, which reads the same as before.
 

@@ -1,6 +1,6 @@
 /**
  * The schemas of the subagent and subagent_message tools and the result types derived
- * from them (docs/specs/subagent-messaging.md §13).
+ * from them (docs/wiki/subagents/messaging-design.md §13).
  */
 
 import { type Static, Type } from 'typebox'
@@ -29,7 +29,7 @@ export const SubagentParams = Type.Object({
   tasks: Type.Optional(Type.Array(TaskItem, { description: `Start several independent subagents at once (at most ${MAX_TASKS_PER_CALL}); each reports on its own` })),
   status: Type.Optional(
     Type.Union([Type.Boolean(), Type.String()], {
-      description: 'true lists this session’s subagents; a subagent id or name shows its detail. Do not poll: a notification arrives when a subagent finishes a turn.',
+      description: 'true lists this session’s subagents; a subagent id or name shows its progress: when it was last active, its tools, recent thinking and output, session file. Do not poll: a notification arrives when a subagent finishes a turn.',
     }),
   ),
   cancel: Type.Optional(Type.String({ description: 'Stop a subagent by id or name, or "all". A stopped subagent keeps its history and resumes if you message it.' })),

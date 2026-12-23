@@ -21,7 +21,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | File | What it is |
 |---|---|
 | [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`; also answers pi's compaction summary request |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
@@ -38,6 +38,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | rebuilds a subagent closed after its turn from its session file | `ASK` with `PI_CODE_SUBAGENT_IDLE_TTL_MS=0` | The answer reaches a closed child, which is rebuilt from the same session file. |
 | runs several subagents from one call and waits for all of them | `PARALLEL` | Two runs from one `tasks` call; `pi -p` waits for both results. |
 | records what each subagent did and shows it when routing the next piece of work | `ROUTE` | Parent system prompt carries the routing rules, lists `subagent` in its tool list, and has the rules on when to use subagents. Child is asked for a `SUMMARY:` line. b's notice lists a with its task and summary. `status` shows both runs' task and latest result. |
+| tells the main agent when a subagent goes quiet, and ends with its answer if nothing more comes | `STALL` with `PI_CODE_SUBAGENT_STALL_MS=3000` | A subagent inside a silent 47 s command is reported once, with its current tool, and not stopped. The parent answers without its result; after a second quiet period `pi -p` exits with that answer. No leftover processes. |
 | cancels a working subagent and ends its tool processes | `CANCEL` | `cancel` stops a run inside a 47 s bash command. The parent exits promptly. The command's processes are gone. |
 
 ### `questions.test.ts` (RPC parent)
@@ -99,4 +100,4 @@ These stay in [`scripts/`](../../scripts) because CI and the README call them by
 
 ## Known pi behavior these tests work around
 
-When several pi processes start at once against one agent dir, a provider registered by an extension can be reported as unavailable ("No API key found for the selected model") in about 1 of 15 starts. `workspace()` stores a key for `faux` in `auth.json`, which avoids it. Details are in appendix A of [`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md).
+When several pi processes start at once against one agent dir, a provider registered by an extension can be reported as unavailable ("No API key found for the selected model") in about 1 of 15 starts. `workspace()` stores a key for `faux` in `auth.json`, which avoids it. Details are in appendix A of [`docs/wiki/subagents/messaging-design.md`](../../docs/wiki/subagents/messaging-design.md).

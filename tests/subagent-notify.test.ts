@@ -29,6 +29,8 @@ function makeRun(over: Partial<Run> = {}): Run {
     remindedAt: 0,
     createdAt: 0,
     lastActiveAt: 0,
+    lastEventAt: 0,
+    thinkingTail: '',
     stderrTail: '',
     ...over,
   }
@@ -54,6 +56,22 @@ describe('notification text', () => {
     expect(text).toContain('Start a new subagent for unrelated work')
     expect(text).toContain('Other subagents:\n- sa-2 (Plan) running: task: plan it\n</subagent-notification>')
     expect(notificationText([segment(run)], '', () => true)).toContain('Other subagents: none.')
+  })
+
+  it('reports a subagent that has gone quiet with its progress, and leaves what to do to the orchestrator', () => {
+    const run = makeRun({
+      state: 'running',
+      lastEventAt: 100_000,
+      segment: { startedAt: 40_000, turns: 3, toolCalls: 7, usage: emptyUsage(), unsolicited: false, lastText: '' },
+      currentTool: { name: 'bash', startedAt: 100_000, preview: 'bash npm test' },
+    })
+    const text = notificationText([{ kind: 'stalled', run, silentMs: 600_000 }], '', () => true)
+    expect(text).toContain('[sa-1a2b3c4d] agent=Explore — no activity for 10m00s; it is still running and was not stopped')
+    expect(text).toContain('Current tool: bash npm test (running 10m00s)')
+    expect(text).toContain('Usage: this turn 3 turns, 7 tool calls, $0.00;')
+    expect(text).toContain('subagent({status: "sa-1a2b3c4d"})')
+    expect(text).toContain('delivery: "interrupt"')
+    expect(text).toContain('subagent({cancel: "sa-1a2b3c4d"})')
   })
 
   it('opens with the questions waiting for an answer, and the reminder lists the runs still waiting', () => {
@@ -84,8 +102,11 @@ describe('notification text', () => {
       expect(text).toContain('(no text output)')
     }
     expect(notificationText([segment(run, { result: result({ outcome: 'error', errorMessage: 'boom' }) })], 'none', () => true)).toContain('error: boom')
-    const long = notificationText([segment(run, { result: result({ text: 'x'.repeat(10_000) }) })], 'none', () => true)
-    expect(long).toContain('[output truncated at 4 KB')
+    const whole = notificationText([segment(run, { result: result({ text: 'x'.repeat(50 * 1024) }) })], 'none', () => true)
+    expect(whole).toContain('x'.repeat(50 * 1024))
+    expect(whole).not.toContain('[output truncated')
+    const long = notificationText([segment(run, { result: result({ text: 'x'.repeat(50 * 1024 + 1) }) })], 'none', () => true)
+    expect(long).toContain('[output truncated at 50.0KB')
     const crash = notificationText([{ kind: 'crashed', run, error: 'exited (code 1)', stderrTail: `${'é'.repeat(2000)}tail` }], 'none', () => false)
     expect(crash).toContain('failed: exited (code 1)')
     expect(crash).toContain('tail')
@@ -127,14 +148,17 @@ describe('status text', () => {
       last: result({ needsInput: 'which?' }),
       worktree: { dir: '/wt', branch: 'b' } as never,
       task: 'y'.repeat(300),
+      lastEventAt: 58_000,
+      thinkingTail: 'so the next step is to run them',
     })
     const text = statusDetailText(run, 70_000, 31)
-    expect(text).toContain('sa-1a2b3c4d (Explore) — running for 1m10s')
+    expect(text).toContain('sa-1a2b3c4d (Explore) — running for 1m10s, last activity 12s ago')
+    expect(text).toContain('Thinking (tail): so the next step is to run them')
     expect(text).toContain('Current tool: bash npm test (running 25s)')
     expect(text).toContain('Recent tools: read a.ts ✓; bash false ✗; bash npm test …')
     expect(text).toContain('Recent events: retry 1: overloaded')
     expect(text).toContain('Queued messages: steering 1, follow-up 0, waiting for the process 1')
-    expect(text).toContain('Usage: this turn 2 turns $0.02; total 4 turns $0.12; context 31%')
+    expect(text).toContain('Usage: this turn 2 turns, 1 tool call, $0.02; total 4 turns $0.12; context 31%')
     expect(text).toContain('needs input: "which?"')
     expect(text).toContain('Session file: /d/x.jsonl')
     expect(text).toContain('Worktree: /wt (branch b)')
@@ -462,6 +486,20 @@ describe('descendants', () => {
 })
 
 describe('event folding', () => {
+  it('notes when the child was last heard from and keeps the end of what it is thinking', () => {
+    const run = makeRun({ stalled: true })
+    const thinking = (event: Record<string, unknown>, at: number) => foldEvent(run, { type: 'message_update', assistantMessageEvent: event }, at)
+    thinking({ type: 'thinking_start' }, 10)
+    expect(run).toMatchObject({ lastEventAt: 10, stalled: false })
+    thinking({ type: 'thinking_delta', delta: `${'a'.repeat(5000)}first` }, 11)
+    expect(run.thinkingTail.endsWith('first')).toBe(true)
+    expect(run.thinkingTail.length).toBeLessThan(5000)
+    thinking({ type: 'thinking_start' }, 12)
+    thinking({ type: 'thinking_delta', delta: 'second' }, 13)
+    thinking({ type: 'text_delta', delta: 'not thinking' }, 14)
+    expect(run).toMatchObject({ thinkingTail: 'second', lastEventAt: 14 })
+  })
+
   it('tracks tools, queue, retries, compaction and errors', () => {
     const run = makeRun({ usage: emptyUsage() })
     foldEvent(run, { type: 'tool_execution_start', toolName: 'bash', args: { command: 'npm   test' } }, 1)

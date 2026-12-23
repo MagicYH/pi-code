@@ -1,0 +1,101 @@
+{
+  "label": "final-extra-independent-topics",
+  "date": "2026-12-23",
+  "commit": "3ce71b13c7d562b333de103ca4dc35faa49ce017",
+  "pluginVersion": "2.2.2",
+  "pluginSource": "npm",
+  "piVersion": "1.11.0",
+  "model": "DeepSeek-V4.1-Flash-1214[1m]",
+  "timeoutSeconds": 900,
+  "runs": [
+    {
+      "case": "independent-topics",
+      "repeat": 1,
+      "status": "ok",
+      "delegated": true,
+      "coordinated": true,
+      "passed": true,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 3,
+        "agentTypes": {
+          "Explore": 3
+        },
+        "mainWorkCalls": 0,
+        "mainPhases": {
+          "before": 0,
+          "during": 0,
+          "after": 0
+        },
+        "mainTools": {},
+        "childWorkCalls": 33,
+        "mainShare": 0,
+        "mainUsage": {
+          "input": 66189,
+          "output": 2551,
+          "cacheRead": 142848,
+          "cacheWrite": 0,
+          "total": 211588,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 104507,
+          "output": 10567,
+          "cacheRead": 473984,
+          "cacheWrite": 0,
+          "total": 589058,
+          "cost": 0
+        },
+        "durationMs": 118966,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "independent-topics",
+      "repeat": 2,
+      "status": "ok",
+      "delegated": false,
+      "coordinated": false,
+      "passed": false,
+      "correct": true,
+      "problems": [],
+      "metrics": {
+        "launches": 0,
+        "agentTypes": {},
+        "mainWorkCalls": 5,
+        "mainPhases": {
+          "before": 5,
+          "during": 0,
+          "after": 0
+        },
+        "mainTools": {
+          "bash": 2,
+          "read": 3
+        },
+        "childWorkCalls": 0,
+        "mainShare": 1,
+        "mainUsage": {
+          "input": 127487,
+          "output": 2898,
+          "cacheRead": 151168,
+          "cacheWrite": 0,
+          "total": 281553,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "cost": 0
+        },
+        "durationMs": 67459,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    }
+  ]
+}
