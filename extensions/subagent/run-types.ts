@@ -106,6 +106,8 @@ export interface Run {
   /** Restored from the session's record: `spawn` is a placeholder until the agent
    * definition has been resolved again (index.ts does, before the first message). */
   unprepared?: boolean
+  /** A restored run took this one's place; what it still has to report is out of date. */
+  replaced?: boolean
   /** Restored and not messaged or stopped since, so the orchestrator is told about it. */
   restored?: boolean
   /** Its last work was cut off by pi exiting: the next prompt to its session says so. */

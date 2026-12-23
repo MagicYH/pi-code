@@ -230,8 +230,13 @@ describe.skipIf(!E2E_SUPPORTED)('subagents after pi restarts, end to end with re
     const settings = path.join(ws.agentDir, 'settings.json')
     const first = new Pi(ws)
     const ids = await startTrio(first)
-    const { sessionFile, messageCount } = await first.call<{ sessionFile: string; messageCount: number }>({ type: 'get_state' })
+    const { sessionFile } = await first.call<{ sessionFile: string }>({ type: 'get_state' })
     await first.quit()
+    // Counted in the file: a last notice may still have been answered while pi was quitting.
+    const messageCount = fs
+      .readFileSync(sessionFile, 'utf8')
+      .split('\n')
+      .filter((line) => /^\{"type":"(message|custom_message)"/.test(line)).length
     const records = (): number =>
       fs
         .readFileSync(sessionFile, 'utf8')

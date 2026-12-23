@@ -112,7 +112,11 @@ export class Notifier {
     if (waiting.length > 0) this.send(owner, waiting, { wake: options.wake, followUp: false })
   }
 
-  private send(owner: string, notices: Notice[], options: { wake: boolean; followUp: boolean }): void {
+  private send(owner: string, collected: Notice[], options: { wake: boolean; followUp: boolean }): void {
+    // Its session was left and reopened meanwhile: the restored run tells the orchestrator,
+    // which may even have answered it since.
+    const notices = collected.filter((notice) => !notice.run.replaced)
+    if (notices.length === 0) return
     const reported = new Set(notices.map((notice) => notice.run.id))
     const text = notificationText(notices, this.deps.others(owner, reported), this.deps.resumable)
     try {

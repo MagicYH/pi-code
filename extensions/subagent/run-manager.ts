@@ -298,6 +298,7 @@ export class RunManager {
     for (const run of runs) {
       const previous = this.runs.get(run.id)
       if (previous) {
+        previous.replaced = true
         this.leaveIdle(previous)
         this.removeFromQueue(previous)
         run.cleanup = previous.cleanup

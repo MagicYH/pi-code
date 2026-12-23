@@ -459,6 +459,28 @@ describe('leaving a session and coming back', () => {
     expect(back.states().b).toBe('idle')
   })
 
+  it.each([
+    ['still collecting', false],
+    ['held while the agent was busy', true],
+  ])('does not report again what a run said before its session was left (%s)', async (_when, busy) => {
+    // A session of its own: a late notice of another test's run belongs to parent-1.
+    const id = `parent-${busy ? 'held' : 'batched'}`
+    const session = new Session([], id)
+    await session.emit('session_start', { reason: 'startup' })
+    if (busy) await session.emit('agent_start')
+    await session.call('subagent', { agent: 'scout', task: '[[needs:which color?]]', name: 'q' })
+    await waitFor(() => session.run('q').state === 'idle')
+    if (busy) await new Promise((resolve) => setTimeout(resolve, 600)) // its notice is held by now
+    await session.emit('session_shutdown', { reason: 'new' })
+    const back = new Session(session.entries, id)
+    await back.emit('session_start', { reason: 'resume' })
+    await back.emit('agent_settled', { aborted: false })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    // The system prompt carries the open question; a second report could follow its answer.
+    expect([...session.notices, ...back.notices]).toEqual([])
+    expect(JSON.stringify(await back.emit('before_agent_start', { systemPrompt: '' }))).toContain('which color?')
+  })
+
   it('forgets the runs of a session that is no longer on screen', async () => {
     const session = await startTwo()
     await session.emit('session_shutdown', { reason: 'new' })
