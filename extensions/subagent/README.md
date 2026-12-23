@@ -10,7 +10,7 @@ user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 
 - **Fully asynchronous**: `subagent` returns at once with a run id; `tasks: [...]` starts up to 8 independent runs in one call
 - **Two-way messaging**: `subagent_message({to, message, delivery})` steers a running subagent, wakes an idle one, or restores a closed one from its session
-- **Turn notifications**: batched `<subagent-notification>` messages with outcome, output (4 KB cap), usage, and any `NEEDS_INPUT:` question
+- **Turn notifications**: batched `<subagent-notification>` messages with outcome, output (50 KB cap), usage, and any `NEEDS_INPUT:` question
 - **Questions wait for a free orchestrator**: a `NEEDS_INPUT:` question is held while the orchestrating agent is mid-turn, then the unanswered ones go out together, in one notice of their own, once it settles; the system prompt lists unanswered questions every turn
 - **Work record and routing**: each run records its task, the messages it got and a `SUMMARY:` line per turn; status, notices and the widget show them so follow-ups go to the subagent that did the related work and unrelated work gets a new one
 - **Bounded processes**: at most 8 live children, idle ones closed after 10 minutes or evicted for a queued run, rebuilt transparently with `--session`

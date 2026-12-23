@@ -570,7 +570,7 @@ Needs your input: yes — "Should I include the legacy OAuth handler?"
 Note: its background processes were ended when it went idle.        ← 仅当 lostBackgroundProcesses
 
 --- subagent output ---
-<last.text，截断到 4 KB；被截断时注明，并提示查看 status 和会话文件>
+<last.text，截断到 50 KB（与 pi 的工具输出上限一致）；被截断时注明，并提示查看 status 和会话文件>
 --- end ---
 
 Reply or steer: subagent_message({to: "sa-1a2b3c4d", message: "..."}). Details: subagent({status: "sa-1a2b3c4d"}).

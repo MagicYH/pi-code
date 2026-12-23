@@ -449,7 +449,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     description: [
       'Delegate a task to a specialized agent that works on it separately and reports back. Use it when something in the code has to be found or understood (Explore), when something has to be thought through before acting (Plan), when there is concrete work to complete, such as changing code, running tests, tracking down a failure or deploying (general-purpose), and to run pieces of work that do not depend on each other in parallel.',
       'Start one with {agent, task} (optionally name), several independent ones in one call with tasks: [...]. The subagent has not seen this conversation: the task must say what to do, what you already know, and what to report.',
-      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile you can do other work or end your turn: the notification resumes you. Do not poll status or guess results.',
+      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile do other work, not the work you gave it, or end your turn: the notification resumes you. Do not poll status or guess results.',
       "Send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history); start a new subagent for unrelated work.",
       'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
       'To run steps in sequence, start the next subagent after the previous one reports.',

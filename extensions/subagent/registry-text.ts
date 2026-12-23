@@ -4,6 +4,7 @@
  * string functions over run snapshots, so the tests can pin each one directly.
  */
 
+import { DEFAULT_MAX_BYTES, formatSize } from '@earendil-works/pi-coding-agent'
 import { sliceBytes } from '../internal/output-guard.ts'
 import type { AgentConfig, AgentSource } from './agents.ts'
 import { formatTokens } from './render.ts'
@@ -12,7 +13,9 @@ import type { Notice, SendOutcome } from './run-manager.ts'
 import { type LastResult, type Run, type VisibleState, visibleState, type WorkEntry } from './run-types.ts'
 import type { UsageStats } from './types.ts'
 
-const NOTICE_OUTPUT_BYTES = 4 * 1024
+/** pi's own limit for a tool's output. A report cut short makes the main agent read the
+ * sources again to fill the gap, which redoes the subagent's work. */
+const NOTICE_OUTPUT_BYTES = DEFAULT_MAX_BYTES
 const DETAIL_TAIL_BYTES = 2 * 1024
 const STDERR_NOTICE_BYTES = 1024
 const TASK_PREVIEW_CHARS = 200
@@ -39,7 +42,7 @@ export const SUBAGENT_GUIDELINES = [
   'Use the general-purpose subagent when there is concrete work to complete: changing code, writing tests and getting them to pass, tracking down a failure, running a deployment, putting material together. When a listed subagent is a closer match for the work, use that one.',
   'When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend.',
   'Write each subagent task to stand alone, since the subagent has not seen this conversation: what to do, what you already know or ruled out, which files matter, what counts as done, and what to report.',
-  'Subagents run in the background and a notification brings each result, so do not poll subagent status. While they run, you can do other work or end your turn: the notification resumes you.',
+  'Subagents run in the background and a notification brings each result, so do not poll subagent status. Do not do the work you gave a subagent yourself while it runs, and wait for its result before you answer the part it covers. Do other work meanwhile, or end your turn: the notification resumes you.',
 ]
 
 export const ROUTING_GUIDE = [
@@ -109,7 +112,7 @@ function cappedOutput(text: string, id: string): string {
   if (!trimmed) return '(no text output)'
   if (Buffer.byteLength(trimmed, 'utf-8') <= NOTICE_OUTPUT_BYTES) return trimmed
   const kept = sliceBytes(trimmed, NOTICE_OUTPUT_BYTES)
-  return `${kept}\n[output truncated at 4 KB; the full text is in its session file, see subagent({status: "${id}"})]`
+  return `${kept}\n[output truncated at ${formatSize(NOTICE_OUTPUT_BYTES)}; the full text is in its session file, see subagent({status: "${id}"})]`
 }
 
 function segmentSection(notice: Extract<Notice, { kind: 'segment' }>, unsolicited: boolean): string {
@@ -305,7 +308,7 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
 /** What the subagent tool answers when it starts or queues a run. */
 export function launchedText(run: Run, maxLive: number): string {
   if (run.state === 'queued') return `Queued subagent ${short(run)}: ${maxLive}/${maxLive} subagents are running. It starts automatically when a slot frees; you will be notified when it finishes a turn.`
-  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result or poll for it. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
+  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result, poll for it, or do this work yourself meanwhile: do other work or end your turn. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
 }
 
 /** §13.2 */

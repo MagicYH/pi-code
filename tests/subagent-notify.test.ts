@@ -84,8 +84,11 @@ describe('notification text', () => {
       expect(text).toContain('(no text output)')
     }
     expect(notificationText([segment(run, { result: result({ outcome: 'error', errorMessage: 'boom' }) })], 'none', () => true)).toContain('error: boom')
-    const long = notificationText([segment(run, { result: result({ text: 'x'.repeat(10_000) }) })], 'none', () => true)
-    expect(long).toContain('[output truncated at 4 KB')
+    const whole = notificationText([segment(run, { result: result({ text: 'x'.repeat(50 * 1024) }) })], 'none', () => true)
+    expect(whole).toContain('x'.repeat(50 * 1024))
+    expect(whole).not.toContain('[output truncated')
+    const long = notificationText([segment(run, { result: result({ text: 'x'.repeat(50 * 1024 + 1) }) })], 'none', () => true)
+    expect(long).toContain('[output truncated at 50.0KB')
     const crash = notificationText([{ kind: 'crashed', run, error: 'exited (code 1)', stderrTail: `${'é'.repeat(2000)}tail` }], 'none', () => false)
     expect(crash).toContain('failed: exited (code 1)')
     expect(crash).toContain('tail')
