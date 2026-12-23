@@ -2,7 +2,7 @@
  * One `pi --mode rpc` child process: spawn it, exchange JSONL with it, pair commands
  * with their responses, answer the dialogs it can never show, and shut it down in
  * stages. It knows nothing about runs, states or what a turn means; the run manager
- * owns that (docs/specs/subagent-messaging.md §6).
+ * owns that (docs/wiki/subagents/messaging-design.md §6).
  *
  * pi exports an RpcClient, which this deliberately does not use: it hardcodes
  * `spawn("node", [cliPath])` (no bun single-file or compiled binary), starts no process

@@ -1,5 +1,5 @@
 /**
- * End to end: subagents across a restart of the main process (docs/specs/subagent-resume.md).
+ * End to end: subagents across a restart of the main process (docs/wiki/subagents/resume-design.md).
  * Real pi is the orchestrator, in `--mode rpc` (driven over stdin) and in the TUI, and every
  * subagent child. The TRIO script leaves three subagents behind in three states: a idle,
  * b in the middle of a 47-second command, c waiting for an answer.

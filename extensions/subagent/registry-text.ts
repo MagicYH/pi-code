@@ -1,9 +1,10 @@
 /**
  * The text the subagent surfaces read out: notices, the status list and detail, tool
- * answers, and the /agents roster (docs/specs/subagent-messaging.md §8, §13). Pure
+ * answers, and the /agents roster (docs/wiki/subagents/messaging-design.md §8, §13). Pure
  * string functions over run snapshots, so the tests can pin each one directly.
  */
 
+import { DEFAULT_MAX_BYTES, formatSize } from '@earendil-works/pi-coding-agent'
 import { sliceBytes } from '../internal/output-guard.ts'
 import type { AgentConfig, AgentSource } from './agents.ts'
 import { formatTokens } from './render.ts'
@@ -12,11 +13,14 @@ import type { Notice, SendOutcome } from './run-manager.ts'
 import { type LastResult, type Run, type VisibleState, visibleState, type WorkEntry } from './run-types.ts'
 import type { UsageStats } from './types.ts'
 
-const NOTICE_OUTPUT_BYTES = 4 * 1024
+/** pi's own limit for a tool's output. A report cut short makes the main agent read the
+ * sources again to fill the gap, which redoes the subagent's work. */
+const NOTICE_OUTPUT_BYTES = DEFAULT_MAX_BYTES
 const DETAIL_TAIL_BYTES = 2 * 1024
 const STDERR_NOTICE_BYTES = 1024
 const TASK_PREVIEW_CHARS = 200
 const DIGEST_CHARS = 100
+const THINKING_CHARS = 500
 const OTHERS_MAX = 8
 const DETAIL_LOG_ENTRIES = 10
 const WIDGET_LINE_CHARS = 100
@@ -37,9 +41,9 @@ export const SUBAGENT_GUIDELINES = [
   'Use the Explore subagent when something in the code has to be found or understood: where a feature is implemented, which files a flow goes through, what calls a function.',
   'Use the Plan subagent when something has to be thought through before acting: working out an approach, breaking work into steps, judging the impact and the risks.',
   'Use the general-purpose subagent when there is concrete work to complete: changing code, writing tests and getting them to pass, tracking down a failure, running a deployment, putting material together. When a listed subagent is a closer match for the work, use that one.',
-  'When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend.',
+  "When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend. Do not put them all in one subagent's task: it would do them one after another.",
   'Write each subagent task to stand alone, since the subagent has not seen this conversation: what to do, what you already know or ruled out, which files matter, what counts as done, and what to report.',
-  'Subagents run in the background and a notification brings each result, so do not poll subagent status. While they run, you can do other work or end your turn: the notification resumes you.',
+  'Subagents run in the background and a notification brings each result, so do not poll subagent status. Do not do the work you gave a subagent yourself while it runs, and wait for its result before you answer the part it covers. Do other work meanwhile, or end your turn: the notification resumes you.',
 ]
 
 export const ROUTING_GUIDE = [
@@ -109,7 +113,7 @@ function cappedOutput(text: string, id: string): string {
   if (!trimmed) return '(no text output)'
   if (Buffer.byteLength(trimmed, 'utf-8') <= NOTICE_OUTPUT_BYTES) return trimmed
   const kept = sliceBytes(trimmed, NOTICE_OUTPUT_BYTES)
-  return `${kept}\n[output truncated at 4 KB; the full text is in its session file, see subagent({status: "${id}"})]`
+  return `${kept}\n[output truncated at ${formatSize(NOTICE_OUTPUT_BYTES)}; the full text is in its session file, see subagent({status: "${id}"})]`
 }
 
 function segmentSection(notice: Extract<Notice, { kind: 'segment' }>, unsolicited: boolean): string {
@@ -123,6 +127,26 @@ function segmentSection(notice: Extract<Notice, { kind: 'segment' }>, unsolicite
   if (notice.reminder) lines.push(`Note: you have exchanged ${run.messagesReceived} messages with this subagent; consider finishing or stopping it.`)
   lines.push('', '--- subagent output ---', cappedOutput(result.text, run.id), '--- end ---', '')
   lines.push(`Continue its work (answers, corrections, follow-ups): subagent_message({to: "${run.id}", message: "..."}). Start a new subagent for unrelated work. Details: subagent({status: "${run.id}"}).`)
+  return lines.join('\n')
+}
+
+/** How far a run is: what it is doing now, and how much it has done. */
+function progressLines(run: Run, now: number, contextPercent?: number): string[] {
+  const lines: string[] = []
+  if (run.currentTool) lines.push(`Current tool: ${run.currentTool.preview} (running ${formatDuration(now - run.currentTool.startedAt)})`)
+  const tools = run.activity.filter((item) => item.kind === 'tool').slice(-5)
+  if (tools.length > 0) lines.push(`Recent tools: ${tools.map((item) => `${item.text} ${item.done ? (item.error ? '✗' : '✓') : '…'}`).join('; ')}`)
+  const thinking = run.segment ? run.thinkingTail.replace(/\s+/g, ' ').trim().slice(-THINKING_CHARS) : ''
+  if (thinking) lines.push(`Thinking (tail): ${thinking}`)
+  const turn = run.segment ? `this turn ${run.segment.turns} turns, ${run.segment.toolCalls} tool call${run.segment.toolCalls === 1 ? '' : 's'}, ${formatCost(run.segment.usage.cost)}; ` : ''
+  const context = contextPercent === undefined ? '' : `; context ${Math.round(contextPercent)}%`
+  lines.push(`Usage: ${turn}total ${run.usage.turns} turns ${formatCost(run.usage.cost)}${context}`)
+  return lines
+}
+
+function stalledSection({ run, silentMs }: Extract<Notice, { kind: 'stalled' }>): string {
+  const lines = [`${label(run)} — no activity for ${formatDuration(silentMs)}; it is still running and was not stopped.`, ...progressLines(run, run.lastEventAt + silentMs)]
+  lines.push(`You decide: end your turn to keep waiting, look again with subagent({status: "${run.id}"}), redirect it with subagent_message({to: "${run.id}", message: "...", delivery: "interrupt"}), or stop it with subagent({cancel: "${run.id}"}). If you answer without its result, say what is missing.`)
   return lines.join('\n')
 }
 
@@ -140,6 +164,7 @@ export function notificationText(notices: ReadonlyArray<Notice>, others: string,
   const sections = notices.map((notice) => {
     if (notice.kind === 'segment') return segmentSection(notice, notice.unsolicited)
     if (notice.kind === 'crashed') return crashSection(notice, resumable(notice.run))
+    if (notice.kind === 'stalled') return stalledSection(notice)
     return `${label(notice.run)} — stopped by the user.`
   })
   const asking = notices.flatMap((notice) => (notice.kind === 'segment' && notice.result.needsInput !== undefined ? [{ run: notice.run, question: notice.result.needsInput }] : []))
@@ -298,7 +323,7 @@ function workLine(entry: WorkEntry, now: number): string {
 
 function stateLine(run: Run, now: number): string {
   const state = visibleState(run.state)
-  if (state === 'running' && run.segment) return `running for ${formatDuration(now - run.segment.startedAt)}`
+  if (state === 'running' && run.segment) return `running for ${formatDuration(now - run.segment.startedAt)}, last activity ${formatDuration(now - run.lastEventAt)} ago`
   if (state === 'idle' || state === 'interrupted' || state === 'stopped' || state === 'failed') return `${state} for ${formatDuration(now - run.lastActiveAt)}`
   return state
 }
@@ -309,15 +334,10 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
   const task = run.task.replace(/\s+/g, ' ').trim()
   lines.push(`Task: ${task.length > TASK_PREVIEW_CHARS ? `${task.slice(0, TASK_PREVIEW_CHARS)}…` : task}`)
   if (run.error) lines.push(`Error: ${run.error}`)
-  if (run.currentTool) lines.push(`Current tool: ${run.currentTool.preview} (running ${formatDuration(now - run.currentTool.startedAt)})`)
-  const tools = run.activity.filter((item) => item.kind === 'tool').slice(-5)
-  if (tools.length > 0) lines.push(`Recent tools: ${tools.map((item) => `${item.text} ${item.done ? (item.error ? '✗' : '✓') : '…'}`).join('; ')}`)
+  lines.push(...progressLines(run, now, contextPercent))
   const notes = run.activity.filter((item) => item.kind !== 'tool').slice(-3)
   if (notes.length > 0) lines.push(`Recent events: ${notes.map((item) => item.text).join('; ')}`)
   if (run.queue.steering.length + run.queue.followUp.length + run.pending.length > 0) lines.push(`Queued messages: steering ${run.queue.steering.length}, follow-up ${run.queue.followUp.length}, waiting for the process ${run.pending.length}`)
-  const turn = run.segment ? `this turn ${run.segment.turns} turns ${formatCost(run.segment.usage.cost)}; ` : ''
-  const context = contextPercent === undefined ? '' : `; context ${Math.round(contextPercent)}%`
-  lines.push(`Usage: ${turn}total ${run.usage.turns} turns ${formatCost(run.usage.cost)}${context}`)
   if (run.unread) lines.push(unreadText(run.unread))
   if (run.last) lines.push(`Last result: ${run.last.outcome}${run.last.needsInput ? ` — needs input: "${run.last.needsInput}"` : ''}`)
   if (run.session.file) lines.push(`Session file: ${run.session.file}`)
@@ -331,7 +351,7 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
 /** What the subagent tool answers when it starts or queues a run. */
 export function launchedText(run: Run, maxLive: number): string {
   if (run.state === 'queued') return `Queued subagent ${short(run)}: ${maxLive}/${maxLive} subagents are running. It starts automatically when a slot frees; you will be notified when it finishes a turn.`
-  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result or poll for it. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
+  return `Started subagent ${short(run)} in the background. You will be notified when it finishes a turn — do not guess its result, poll for it, or do this work yourself meanwhile. With nothing else to do, tell the user in one sentence what you are waiting for and end your turn: that is how you wait, and you continue by yourself when the result arrives. Send it answers, corrections or follow-ups on this task with subagent_message({to: "${run.id}", message: "..."}); start a new subagent for unrelated work.`
 }
 
 /** §13.2 */

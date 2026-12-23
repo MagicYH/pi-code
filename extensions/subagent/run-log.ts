@@ -1,6 +1,6 @@
 /**
  * The session's record of its subagents, so they are listed again after pi restarts
- * (docs/specs/subagent-resume.md §3). It works like the todo list's: custom entries in the
+ * (docs/wiki/subagents/resume-design.md §3). It works like the todo list's: custom entries in the
  * parent session, written as things change and replayed at session_start. Unlike todos,
  * each entry holds one run, the whole session is read rather than the current branch (a
  * /tree rewind does not undo a subagent), and entries of the session a fork was made from
@@ -232,6 +232,8 @@ export function restoreRun(entry: RunEntry, sessionDir: string): Run {
     remindedAt: count(entry.remindedAt),
     createdAt: count(entry.createdAt),
     lastActiveAt: count(entry.lastActiveAt),
+    lastEventAt: count(entry.lastActiveAt),
+    thinkingTail: '',
     error: lost ? 'its session file is gone' : entry.error,
     stderrTail: '',
     worktree: entry.worktree ? { ...worktreeNames(entry.agent, entry.worktree.suffix), baseSha: entry.worktree.baseSha } : undefined,

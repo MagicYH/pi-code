@@ -1,0 +1,110 @@
+{
+  "label": "no-do-it-directly-extra-history-review",
+  "date": "2026-12-23",
+  "commit": "3ce71b13c7d562b333de103ca4dc35faa49ce017",
+  "pluginVersion": "2.2.2",
+  "pluginSource": "npm",
+  "piVersion": "1.11.0",
+  "model": "DeepSeek-V4.1-Flash-1214[1m]",
+  "timeoutSeconds": 900,
+  "runs": [
+    {
+      "case": "history-review",
+      "repeat": 1,
+      "status": "timeout",
+      "delegated": true,
+      "coordinated": true,
+      "passed": false,
+      "correct": false,
+      "problems": [
+        "fewer than 5 of the last 30 commits cited",
+        "no file from a cited commit named as evidence"
+      ],
+      "metrics": {
+        "launches": 2,
+        "agentTypes": {
+          "general-purpose": 2
+        },
+        "mainWorkCalls": 2,
+        "mainPhases": {
+          "before": 2,
+          "during": 0,
+          "after": 0
+        },
+        "mainTools": {
+          "bash": 2
+        },
+        "childWorkCalls": 89,
+        "mainShare": 0.02197802197802198,
+        "mainUsage": {
+          "input": 81394,
+          "output": 1238,
+          "cacheRead": 76416,
+          "cacheWrite": 0,
+          "total": 159048,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 474111,
+          "output": 176581,
+          "cacheRead": 5669632,
+          "cacheWrite": 0,
+          "total": 6320324,
+          "cost": 0
+        },
+        "durationMs": 900216,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    },
+    {
+      "case": "history-review",
+      "repeat": 2,
+      "status": "timeout",
+      "delegated": true,
+      "coordinated": true,
+      "passed": false,
+      "correct": false,
+      "problems": [
+        "fewer than 5 of the last 30 commits cited",
+        "no file from a cited commit named as evidence"
+      ],
+      "metrics": {
+        "launches": 1,
+        "agentTypes": {
+          "general-purpose": 1
+        },
+        "mainWorkCalls": 3,
+        "mainPhases": {
+          "before": 0,
+          "during": 0,
+          "after": 3
+        },
+        "mainTools": {
+          "bash": 3
+        },
+        "childWorkCalls": 59,
+        "mainShare": 0.04838709677419355,
+        "mainUsage": {
+          "input": 61171,
+          "output": 1223,
+          "cacheRead": 101120,
+          "cacheWrite": 0,
+          "total": 163514,
+          "cost": 0
+        },
+        "childUsage": {
+          "input": 284216,
+          "output": 77174,
+          "cacheRead": 4004608,
+          "cacheWrite": 0,
+          "total": 4365998,
+          "cost": 0
+        },
+        "durationMs": 899999,
+        "model": "DeepSeek-V4.1-Flash-1214[1m]",
+        "error": null
+      }
+    }
+  ]
+}

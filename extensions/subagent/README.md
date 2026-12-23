@@ -3,14 +3,14 @@
 Delegate tasks to specialized subagents with isolated context windows. Every subagent
 runs in the background in its own `pi --mode rpc` process; the orchestrating agent is
 notified each time one finishes a turn and can message it at any time. The design is
-[`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md); the
+[`docs/wiki/subagents/messaging-design.md`](../../docs/wiki/subagents/messaging-design.md); the
 user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 
 ## Features
 
 - **Fully asynchronous**: `subagent` returns at once with a run id; `tasks: [...]` starts up to 8 independent runs in one call
 - **Two-way messaging**: `subagent_message({to, message, delivery})` steers a running subagent, wakes an idle one, or restores a closed one from its session
-- **Turn notifications**: batched `<subagent-notification>` messages with outcome, output (4 KB cap), usage, and any `NEEDS_INPUT:` question
+- **Turn notifications**: batched `<subagent-notification>` messages with outcome, output (50 KB cap), usage, and any `NEEDS_INPUT:` question
 - **Questions wait for a free orchestrator**: a `NEEDS_INPUT:` question is held while the orchestrating agent is mid-turn, then the unanswered ones go out together, in one notice of their own, once it settles; the system prompt lists unanswered questions every turn
 - **Work record and routing**: each run records its task, the messages it got and a `SUMMARY:` line per turn; status, notices and the widget show them so follow-ups go to the subagent that did the related work and unrelated work gets a new one
 - **Bounded processes**: at most 8 live children, idle ones closed after 10 minutes or evicted for a queued run, rebuilt transparently with `--session`
@@ -92,6 +92,7 @@ Ask the auth subagent to use OAuth instead
 |---|---|---|
 | `PI_CODE_SUBAGENT_MAX_LIVE` | 8 | Child processes alive at once |
 | `PI_CODE_SUBAGENT_IDLE_TTL_MS` | 600000 | Idle time before a child is closed; 0 closes it after every turn |
+| `PI_CODE_SUBAGENT_STALL_MS` | 600000 | How long a running subagent may send nothing before the orchestrating agent is told |
 | `PI_CODE_SUBAGENT_SESSION_RETENTION_DAYS` | 30 | Days to keep subagent session files |
 
 ## Agent Definitions

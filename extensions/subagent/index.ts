@@ -3,7 +3,7 @@
  * process, with its own context window. Every subagent runs in the background: the
  * tool returns at once, a notification arrives each time the subagent finishes a turn,
  * and subagent_message talks to it while it runs, idles, or after its process was
- * closed. docs/specs/subagent-messaging.md is the design.
+ * closed. docs/wiki/subagents/messaging-design.md is the design.
  *
  * This file is the entry point only: the tools, the session hooks and the commands.
  * The work lives beside it, one concern per module:
@@ -53,10 +53,6 @@ export { projectAgentGate } from './modes.ts'
 export { agentsListText } from './registry-text.ts'
 export { formatTokens, getFinalOutput } from './render.ts'
 export { getPiInvocation } from './run.ts'
-
-/** How long a print or json parent waits at the end of its turn for its subagents,
- * like `claude -p` (10 minutes). */
-const PRINT_WAIT_MS = 10 * 60 * 1000
 
 const WIDGET_THROTTLE_MS = 500
 /** Subagents the TUI widget lists under its header, active first. */
@@ -123,13 +119,12 @@ function callSummary(args: SubagentParamsStatic, theme: Theme): string {
   return args.task ? `${head}\n  ${theme.fg('dim', preview(args.task))}` : head
 }
 
-/** Wait until `owner` has a notice to hand back, it has no active subagent left, or the
- * time is up. True when there is a notice. */
-async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms
+/** Wait until `owner` has a notice to hand back, or no subagent of its is worth waiting
+ * for: none is active, or those that are have long gone quiet. True when there is a notice. */
+async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier): Promise<boolean> {
   while (!notices.hasPending(owner)) {
-    const remaining = deadline - Date.now()
-    if (manager.activeCount(owner) === 0 || remaining <= 0) return false
+    const remaining = manager.patienceMs(owner)
+    if (remaining === 0) return false
     let timer: NodeJS.Timeout | undefined
     await Promise.race([
       notices.whenPending(),
@@ -376,13 +371,13 @@ export default function subagentExtension(pi: ExtensionAPI) {
   })
 
   // A print or json parent exits once its turn ends, which would lose every background
-  // result. Like `claude -p`, it waits here for its subagents (up to 10 minutes) and
+  // result. It waits here for its subagents for as long as they keep working, and
   // hands each batch of notices back as a follow-up, which keeps the run going.
   pi.on('agent_end', async (_event, ctx) => {
     if (ctx.mode !== 'print' && ctx.mode !== 'json') return
     const owner = currentSessionId
     if (!owner) return
-    if (await waitForNotices(owner, manager, notices, PRINT_WAIT_MS)) notices.flush({ followUp: true })
+    if (await waitForNotices(owner, manager, notices)) notices.flush({ followUp: true })
   })
 
   pi.on('session_shutdown', (event) => {
@@ -450,14 +445,14 @@ export default function subagentExtension(pi: ExtensionAPI) {
     }
   }
 
+  const goneAgentText = (run: Run): string => `agent "${run.agent}" no longer exists${run.session.file ? `; its history is in ${run.session.file}` : ''}`
+
   /** Resolve a restored run's agent again, through the same gate and the same steps as a
    * launch, so it starts as the agent is defined and trusted now. Returns why it cannot. */
   const prepareRestored = async (run: Run, ctx: ExtensionContext): Promise<string | undefined> => {
     // A project agent may have been started by an explicit agentScope; the gate decides.
     const discovery = discoverAgents(ctx.cwd, run.agentSource === 'project' || isProjectApprovedSilently(ctx) ? 'both' : 'user')
-    if (!discovery.agents.some((agent) => agent.name === run.agent)) {
-      return `agent "${run.agent}" no longer exists${run.session.file ? `; its history is in ${run.session.file}` : ''}`
-    }
+    if (!discovery.agents.some((agent) => agent.name === run.agent)) return goneAgentText(run)
     const refusal = await checkProjectAgentGate([run.agent], undefined, discovery.agents, ctx, discovery.projectAgentsDir)
     if (refusal) return refusal
     const spec = await prepareLaunch({ agent: run.agent, task: run.task, name: run.name, cwd: run.cwd }, launchContext(ctx, discovery.agents, run.ownerSessionId), run)
@@ -537,7 +532,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     description: [
       'Delegate a task to a specialized agent that works on it separately and reports back. Use it when something in the code has to be found or understood (Explore), when something has to be thought through before acting (Plan), when there is concrete work to complete, such as changing code, running tests, tracking down a failure or deploying (general-purpose), and to run pieces of work that do not depend on each other in parallel.',
       'Start one with {agent, task} (optionally name), several independent ones in one call with tasks: [...]. The subagent has not seen this conversation: the task must say what to do, what you already know, and what to report.',
-      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile you can do other work or end your turn: the notification resumes you. Do not poll status or guess results.',
+      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile do other work, not the work you gave it, or end your turn: the notification resumes you. Do not poll status or guess results.',
       "Send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history); start a new subagent for unrelated work.",
       'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
       'To run steps in sequence, start the next subagent after the previous one reports.',

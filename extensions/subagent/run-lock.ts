@@ -1,5 +1,5 @@
 /**
- * Keeps two processes from writing one subagent session (docs/specs/subagent-resume.md
+ * Keeps two processes from writing one subagent session (docs/wiki/subagents/resume-design.md
  * §6): a second pi on the same parent session, or a child that is still exiting when its
  * run is started again. A `<run id>.lock` beside the subagent's session file names the
  * child process that has the session open.

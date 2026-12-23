@@ -1,5 +1,5 @@
 /**
- * The data model of an asynchronous subagent run (docs/specs/subagent-messaging.md §4).
+ * The data model of an asynchronous subagent run (docs/wiki/subagents/messaging-design.md §4).
  * Types only, shared by the run manager, the event folding, the notifier and the text
  * the tools return.
  */
@@ -11,7 +11,7 @@ import type { AgentWorktree } from './worktree.ts'
 
 /** The internal state. The model sees a coarser one, see visibleState(). `interrupted` is
  * only reached by restoring a run whose session was left before it finished
- * (docs/specs/subagent-resume.md §4.1). */
+ * (docs/wiki/subagents/resume-design.md §4.1). */
 export type RunState = 'queued' | 'starting' | 'running' | 'idle' | 'closing' | 'parked' | 'interrupted' | 'stopping' | 'stopped' | 'crashed'
 
 /** What the model is shown: closing and parked are resource details it must not manage. */
@@ -138,6 +138,13 @@ export interface Run {
   remindedAt: number
   createdAt: number
   lastActiveAt: number
+  /** When its child last sent anything, or it was last given work. A running subagent
+   * whose time here stops moving is stuck, or in one long silent step. */
+  lastEventAt: number
+  /** The orchestrator was told it went quiet, and nothing has been heard since. */
+  stalled?: boolean
+  /** The end of what it is thinking, or thought last. */
+  thinkingTail: string
   idleTimer?: NodeJS.Timeout
   closeReason?: CloseReason
   /** Whether the child had processes of its own when it went idle; undefined if unknown. */

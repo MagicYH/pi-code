@@ -1,5 +1,5 @@
 /**
- * Subagents across a session being left and resumed (docs/specs/subagent-resume.md): the
+ * Subagents across a session being left and resumed (docs/wiki/subagents/resume-design.md): the
  * record kept in the parent session, the session lock, and what the extension does with
  * both. Children are tests/fixtures/fake-pi-rpc.mjs; tests/e2e/subagent-resume.test.ts runs
  * the same paths with real pi.
@@ -102,6 +102,8 @@ function makeRun(over: Partial<Run> = {}): Run {
     remindedAt: 0,
     createdAt: 1,
     lastActiveAt: 9,
+    lastEventAt: 9,
+    thinkingTail: '',
     stderrTail: '',
     ...over,
   }

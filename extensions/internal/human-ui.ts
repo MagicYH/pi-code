@@ -3,7 +3,7 @@
  * mode, which is how a subagent child runs, but nobody sits behind a child's RPC pipe:
  * its dialogs would only be cancelled by the parent. Inside a subagent every pi-code
  * extension therefore behaves as it does in print mode
- * (docs/specs/subagent-messaging.md §14.2).
+ * (docs/wiki/subagents/messaging-design.md §14.2).
  */
 export function hasHumanUI(ctx: { hasUI: boolean } | undefined): boolean {
   return ctx?.hasUI === true && process.env.PI_CODE_SUBAGENT !== '1'
