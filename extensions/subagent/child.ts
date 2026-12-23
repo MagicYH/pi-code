@@ -181,7 +181,7 @@ export function agentInvocationArgs(agent: AgentConfig, aliasModel?: string): st
 }
 
 /** Tools a subagent never gets: it cannot start subagents of its own (no recursion,
- * docs/specs/subagent-messaging.md D-6) and has no human to ask a question. */
+ * docs/wiki/subagents/messaging-design.md D-6) and has no human to ask a question. */
 export const CHILD_EXCLUDED_TOOLS = ['subagent', 'subagent_message', 'question']
 
 /** Appended to every subagent's system prompt: there is no human on the other end. */

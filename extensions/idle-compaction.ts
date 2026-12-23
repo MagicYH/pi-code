@@ -6,7 +6,7 @@
  * reads the whole context again after the provider's prompt cache has expired. This
  * extension compacts an interactive session once it has been idle for a while with a
  * large context, so the next prompt starts from a short one. Design:
- * docs/specs/idle-compaction.md.
+ * docs/wiki/design/idle-compaction.md.
  *
  * Only the interactive TUI's parent session: `-p` and `--mode json` exit when the run
  * ends, an RPC client owns its session's lifecycle, and an idle subagent child is closed

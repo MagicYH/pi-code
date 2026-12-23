@@ -1,6 +1,6 @@
 /**
  * The text the subagent surfaces read out: notices, the status list and detail, tool
- * answers, and the /agents roster (docs/specs/subagent-messaging.md §8, §13). Pure
+ * answers, and the /agents roster (docs/wiki/subagents/messaging-design.md §8, §13). Pure
  * string functions over run snapshots, so the tests can pin each one directly.
  */
 

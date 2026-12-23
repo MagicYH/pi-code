@@ -1,7 +1,7 @@
 /**
  * Whether a subagent's process still has processes of its own running (a background
  * shell, a monitor, a dev server), so an idle child holding them is closed last and the
- * parent is told when one is closed anyway (docs/specs/subagent-messaging.md §9.4).
+ * parent is told when one is closed anyway (docs/wiki/subagents/messaging-design.md §9.4).
  *
  * The process tree is walked by parent pid, not by process group: pi's bash tool starts
  * every command in its own group (measured on pi 1.8.0), so a group lookup finds nothing.

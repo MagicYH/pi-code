@@ -3,7 +3,7 @@
  * process, with its own context window. Every subagent runs in the background: the
  * tool returns at once, a notification arrives each time the subagent finishes a turn,
  * and subagent_message talks to it while it runs, idles, or after its process was
- * closed. docs/specs/subagent-messaging.md is the design.
+ * closed. docs/wiki/subagents/messaging-design.md is the design.
  *
  * This file is the entry point only: the tools, the session hooks and the commands.
  * The work lives beside it, one concern per module:

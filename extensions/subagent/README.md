@@ -3,7 +3,7 @@
 Delegate tasks to specialized subagents with isolated context windows. Every subagent
 runs in the background in its own `pi --mode rpc` process; the orchestrating agent is
 notified each time one finishes a turn and can message it at any time. The design is
-[`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md); the
+[`docs/wiki/subagents/messaging-design.md`](../../docs/wiki/subagents/messaging-design.md); the
 user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 
 ## Features

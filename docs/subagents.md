@@ -2,7 +2,7 @@
 
 Claude renamed its `Task` tool to `Agent` in 2.1.63 and keeps `Task(...)` working as an alias. pi-code registers the tool as `subagent` and maps both spellings onto it, so `Agent`, `Agent(Explore)` and the legacy `Task(...)` all resolve. Hook payloads and matchers report the canonical `Agent`.
 
-Claude-style subagents that run in the background and can be talked to while they work. Source: [`extensions/subagent/`](../extensions/subagent) (see also its [README](../extensions/subagent/README.md)); the design is [`docs/specs/subagent-messaging.md`](specs/subagent-messaging.md).
+Claude-style subagents that run in the background and can be talked to while they work. Source: [`extensions/subagent/`](../extensions/subagent) (see also its [README](../extensions/subagent/README.md)); the design is [`docs/wiki/subagents/messaging-design.md`](wiki/subagents/messaging-design.md), and [the delegation decisions](wiki/subagents/delegation-decisions.md) say why the prompt text and the report cap are what they are.
 
 ## How a run works
 

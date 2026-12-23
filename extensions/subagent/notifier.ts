@@ -1,7 +1,7 @@
 /**
  * Batches run notices into one message per orchestrating session: the first notice
  * opens a 300 ms window, later ones extend it up to 2 s from the first, then everything
- * collected goes out together (docs/specs/subagent-messaging.md §8.2). When to notify
+ * collected goes out together (docs/wiki/subagents/messaging-design.md §8.2). When to notify
  * is the run manager's decision; this only groups and renders.
  *
  * A question (a turn that ended with NEEDS_INPUT) is not steered into a turn the

@@ -1,5 +1,5 @@
 /**
- * The data model of an asynchronous subagent run (docs/specs/subagent-messaging.md §4).
+ * The data model of an asynchronous subagent run (docs/wiki/subagents/messaging-design.md §4).
  * Types only, shared by the run manager, the event folding, the notifier and the text
  * the tools return.
  */

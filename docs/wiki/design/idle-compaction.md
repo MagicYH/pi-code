@@ -1,6 +1,10 @@
+---
+last_updated: 2026-12-23
+---
+
 # Compact the session while it is idle
 
-Status: implemented in [`extensions/idle-compaction.ts`](../../extensions/idle-compaction.ts). The defaults and the three open decisions below were confirmed as recommended.
+Status: implemented in [`extensions/idle-compaction.ts`](../../../extensions/idle-compaction.ts). The defaults and the three open decisions below were confirmed as recommended.
 
 ## Problem and outcome
 

@@ -100,4 +100,4 @@ These stay in [`scripts/`](../../scripts) because CI and the README call them by
 
 ## Known pi behavior these tests work around
 
-When several pi processes start at once against one agent dir, a provider registered by an extension can be reported as unavailable ("No API key found for the selected model") in about 1 of 15 starts. `workspace()` stores a key for `faux` in `auth.json`, which avoids it. Details are in appendix A of [`docs/specs/subagent-messaging.md`](../../docs/specs/subagent-messaging.md).
+When several pi processes start at once against one agent dir, a provider registered by an extension can be reported as unavailable ("No API key found for the selected model") in about 1 of 15 starts. `workspace()` stores a key for `faux` in `auth.json`, which avoids it. Details are in appendix A of [`docs/wiki/subagents/messaging-design.md`](../../docs/wiki/subagents/messaging-design.md).

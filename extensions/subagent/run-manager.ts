@@ -1,6 +1,6 @@
 /**
  * The asynchronous subagent runs: registry, state machine, slots and queue, idle
- * timers, message delivery and transparent rebuilds. docs/specs/subagent-messaging.md
+ * timers, message delivery and transparent rebuilds. docs/wiki/subagents/messaging-design.md
  * §5 is the contract; each transition below carries its row id (Q-1 … X-3) so the code
  * and the transition table can be read side by side.
  *

@@ -1,6 +1,6 @@
 /**
  * The schemas of the subagent and subagent_message tools and the result types derived
- * from them (docs/specs/subagent-messaging.md §13).
+ * from them (docs/wiki/subagents/messaging-design.md §13).
  */
 
 import { type Static, Type } from 'typebox'

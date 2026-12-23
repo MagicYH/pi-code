@@ -1,7 +1,7 @@
 /**
  * The run state machine against real child processes: tests/fixtures/fake-pi-rpc.mjs
  * speaks the RPC subset the manager uses. Test names carry the transition-table row
- * ids of docs/specs/subagent-messaging.md §5.3.
+ * ids of docs/wiki/subagents/messaging-design.md §5.3.
  */
 import * as fs from 'node:fs'
 import * as os from 'node:os'

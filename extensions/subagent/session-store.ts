@@ -1,5 +1,5 @@
 /**
- * Where subagent sessions are kept and when they go (docs/specs/subagent-messaging.md
+ * Where subagent sessions are kept and when they go (docs/wiki/subagents/messaging-design.md
  * §15). They sit in a `subagents/<parent session id>/` directory beside the parent's
  * session file: pi lists and resolves sessions from the top level of its session
  * directory only, so they never show up in /resume or `pi -c`.

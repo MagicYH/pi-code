@@ -1,7 +1,7 @@
 /**
  * Fold a child's RPC events into the run's bookkeeping: usage, the current tool, the
  * text tail, the activity log, the child's queue. Nothing here changes a run's state;
- * the run manager decides transitions (docs/specs/subagent-messaging.md §6.10).
+ * the run manager decides transitions (docs/wiki/subagents/messaging-design.md §6.10).
  */
 
 import type { RpcEvent } from './rpc-child.ts'
