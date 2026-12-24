@@ -117,8 +117,9 @@ import { setSubagentStartHookRunner } from '../internal/subagent-hooks.ts'
 import { contentText, parseNumericEnv } from '../internal/values.ts'
 import { claudeToolInput, claudeToolName, claudeToolResponse, piToolOutput } from './claude-tools.ts'
 import { formatHooksSummary, type HookCommand, type HookMatcher, type HooksConfig, hookFiles, isBackgroundHook, loadHooks, loadManagedHooks, loadPluginHooks, mergeAgentEnvHooks, mergeSkillHooks, readAllowedHttpHookUrls, readDisableAllHooks, readSettingsDisableAllHooks } from './config.ts'
-import { blockedToolCall, type HookDecision, jsonBlockVerdict, postToolFeedback, promptContext, runPreToolUse, runUserPromptSubmit, surfaceSystemMessages, tryParseJson } from './decisions.ts'
+import { blockedToolCall, type HookDecision, jsonBlockVerdict, type PromptDecision, postToolFeedback, promptContext, runPreToolUse, runUserPromptSubmit, surfaceSystemMessages, tryParseJson } from './decisions.ts'
 import { allCommands, matchingCommands, passesIfFilter } from './matcher.ts'
+import { PromptPreviews } from './prompt-preview.ts'
 import { type HookRunner, type HookRunResult, runAgentHook, runHookCommand, runHttpHook, runMcpToolHook, runPromptHook, sessionEndTimeoutMs, timeoutMs } from './runners.ts'
 
 export * from './config.ts'
@@ -329,6 +330,8 @@ export default function hooksExtension(pi: ExtensionAPI) {
    * a prompt the user submitted (UserPromptSubmit). The child is a full pi process loading
    * the same settings, so without this every one of them fired in it. */
   const inSubagentChild = (): boolean => process.env.PI_CODE_SUBAGENT === '1'
+  /** Submitted prompts on screen while their UserPromptSubmit hooks run. */
+  const promptPreviews = new PromptPreviews()
   /** Stops the settings watcher of the previous session. */
   let disposeSettingsWatch: () => void = () => {}
   /** Claude's disableAllHooks escape hatch was set somewhere in the honored chain. */
@@ -788,7 +791,13 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // Genuine user input is progress, so it breaks a Stop-hook continuation streak: the
     // block cap counts only consecutive blocks with nothing from the user in between.
     stopHookBlockCount = 0
-    const decision = await runUserPromptSubmit(config, event.text, boundRunner(ctx), (message) => ctx.ui.notify(message, 'warning'))
+    const prompt = promptPreviews.begin(ctx, event.text, boundRunner(ctx))
+    let decision: PromptDecision | undefined
+    try {
+      decision = await runUserPromptSubmit(config, event.text, prompt.runner, (message) => ctx.ui.notify(message, 'warning'))
+    } finally {
+      prompt.finish({ blocked: decision?.block !== false, midStream: event.streamingBehavior !== undefined })
+    }
     if (decision.block) {
       // pi's input result has no reason channel, so surface why before consuming it.
       ctx.ui.notify(decision.reason ?? 'Prompt blocked by hook', 'error')
@@ -804,6 +813,10 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // carries the prompt here, so it needs nothing of its own.
     if (decision.context) pi.sendMessage({ customType: 'claude-hook-context', content: decision.context, display: false }, { deliverAs: event.streamingBehavior ?? 'nextTurn' })
     return { action: 'continue' }
+  })
+
+  pi.on('message_start', (event, ctx) => {
+    if (event.message.role === 'user') promptPreviews.messageDrawn(ctx)
   })
 
   // Claude's Stop hook can prevent stopping: a block feeds its reason back as a new
@@ -974,6 +987,7 @@ export default function hooksExtension(pi: ExtensionAPI) {
     // session_start reaches this watcher: left armed, it polls for the life of the process.
     disposeSettingsWatch()
     disposeSettingsWatch = () => {}
+    promptPreviews.dispose(ctx)
     // /new, /resume and /fork emit no input event, so the ending session's pending
     // idle_prompt would otherwise fire against a disposed context.
     cancelIdlePrompt()

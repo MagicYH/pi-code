@@ -27,6 +27,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`mcp-startup.test.ts`](mcp-startup.test.ts) | `pi --mode rpc` as the parent, with an MCP server in the Claude config that brings no tools |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
+| [`prompt-preview.test.ts`](prompt-preview.test.ts) | Interactive pi in a tmux pane, with `UserPromptSubmit` hooks the test holds open and releases; reads the screen |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
@@ -78,6 +79,13 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | folds runs past the first five away, and a click lists them all and folds them again | `MANY` | Seven runs (b running, c1 to c6 idle): five listed and `… 2 more (ctrl+alt+s or click to show all)`. A left click on that line lists all seven, each once, and `▴ show fewer (ctrl+alt+s or click)`; a click on a row folds them again. `Ctrl+Alt+S` (`C-M-s`) expands and folds the same way. `/tasks stop all` clears the widget. No leftover processes. |
 | offers the shortcut alone in regular mode, where the terminal owns the mouse | `MANY` with `tuiMode: "regular"` | Five listed and `… 2 more (ctrl+alt+s to show all)`, no click offered. `Ctrl+Alt+S` lists all seven with `▴ show fewer (ctrl+alt+s)` and folds them again. `/tasks stop all` clears the widget. No leftover processes. |
 | reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+
+### `prompt-preview.test.ts` (real TUI via tmux)
+
+| Case | Script | Checks |
+|---|---|---|
+| shows a submitted prompt at once and names the hook it waits for | `PLAIN` | While the hook is held open the prompt is on screen, then `Waiting for hook:` names that hook and not the one that finished. Once released, the answer arrives, the line is gone, and the prompt is on screen exactly once. No leftover processes. |
+| takes a blocked prompt off the screen and says why | `PLAIN` | The prompt is on screen while the hook is held open; after it exits 2, its reason is shown, the prompt is gone and the model is not asked. No leftover processes. |
 
 ### `idle-compaction.test.ts` (real TUI via tmux)
 
