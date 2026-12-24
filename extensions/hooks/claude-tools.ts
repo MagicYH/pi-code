@@ -32,11 +32,11 @@ import { asPiReadsIt } from '../internal/tool-target.ts'
 export { claudeToolName } from '../internal/claude-tool-names.ts'
 
 /** Claude file-tool paths are always absolute before hooks run, and resolved the way pi's
- * tools resolve them (a leading @ stripped, `~` expanded, a file:// URL decoded), so a
+ * tools resolve them (internal/tool-target.ts), so a
  * path guard judges the file pi opens rather than another spelling of it. */
-function absolutePath(value: unknown, cwd: string): unknown {
+function absolutePath(value: unknown, tool: string, cwd: string): unknown {
   if (typeof value !== 'string' || value.length === 0) return value
-  return path.resolve(cwd, asPiReadsIt(value))
+  return path.resolve(cwd, asPiReadsIt(value, tool, cwd))
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined)
@@ -52,18 +52,18 @@ type InputMapper = (raw: Record<string, unknown>, cwd: string) => Record<string,
 const TO_CLAUDE_INPUT: Record<string, InputMapper> = {
   // pi timeout is seconds, Claude's is milliseconds.
   bash: (raw) => pick({ command: raw.command, timeout: typeof raw.timeout === 'number' ? raw.timeout * 1000 : undefined, run_in_background: raw.run_in_background }),
-  write: (raw, cwd) => ({ file_path: absolutePath(raw.path, cwd), content: raw.content }),
-  read: (raw, cwd) => pick({ file_path: absolutePath(raw.path, cwd), offset: raw.offset, limit: raw.limit }),
+  write: (raw, cwd) => ({ file_path: absolutePath(raw.path, 'write', cwd), content: raw.content }),
+  read: (raw, cwd) => pick({ file_path: absolutePath(raw.path, 'read', cwd), offset: raw.offset, limit: raw.limit }),
   // Claude's Edit is a single replacement; pi's edit call carries one or more. The
   // documented fields expose the first entry, and the full array rides along as
   // `edits` so a hook auditing the whole call loses nothing.
   edit: (raw, cwd) => {
     const edits = Array.isArray(raw.edits) ? raw.edits : []
     const first = record(edits[0]) ?? {}
-    return { file_path: absolutePath(raw.path, cwd), old_string: first.oldText ?? '', new_string: first.newText ?? '', replace_all: false, ...(edits.length > 1 ? { edits } : {}) }
+    return { file_path: absolutePath(raw.path, 'edit', cwd), old_string: first.oldText ?? '', new_string: first.newText ?? '', replace_all: false, ...(edits.length > 1 ? { edits } : {}) }
   },
-  grep: (raw, cwd) => pick({ pattern: raw.pattern, path: raw.path === undefined ? undefined : absolutePath(raw.path, cwd), glob: raw.glob, '-i': raw.ignoreCase === true ? true : undefined }),
-  find: (raw, cwd) => pick({ pattern: raw.pattern, path: raw.path === undefined ? undefined : absolutePath(raw.path, cwd) }),
+  grep: (raw, cwd) => pick({ pattern: raw.pattern, path: raw.path === undefined ? undefined : absolutePath(raw.path, 'grep', cwd), glob: raw.glob, '-i': raw.ignoreCase === true ? true : undefined }),
+  find: (raw, cwd) => pick({ pattern: raw.pattern, path: raw.path === undefined ? undefined : absolutePath(raw.path, 'find', cwd) }),
 }
 
 /** pi input -> Claude `tool_input` for the translated built-ins; undefined keeps the
@@ -115,7 +115,7 @@ export function claudeToolResponse(piName: string, input: unknown, text: string,
     case 'bash':
       return { stdout: text, stderr: '', interrupted: false, isImage: false }
     case 'write':
-      return { filePath: absolutePath(raw?.path, cwd), success: !isError }
+      return { filePath: absolutePath(raw?.path, 'write', cwd), success: !isError }
     default:
       return undefined
   }

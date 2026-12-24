@@ -8,11 +8,7 @@ import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, leftovers, PI_CLI, piEnv, REPO, settle, type Workspace, workspace } from './helpers.ts'
-
-const PI_TYPES = path.join(REPO, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core', 'extensions', 'types.d.ts')
-/** pi 1.11 and later says which servers are still connecting; before, only the time limit ends the wait. */
-const PI_REPORTS_PENDING = fs.existsSync(PI_TYPES) && fs.readFileSync(PI_TYPES, 'utf8').includes('getPendingNamespaces')
+import { E2E_SUPPORTED, leftovers, PI_CLI, piEnv, settle, type Workspace, workspace } from './helpers.ts'
 
 /** A workspace whose Claude config names one MCP server. */
 function withServer(command: string, args: string[] = []): Workspace {
@@ -54,7 +50,7 @@ describe.skipIf(!E2E_SUPPORTED)('subagents with an MCP server that brings no too
     expect(await settle(() => leftovers(ws).length === 0), leftovers(ws).join('\n')).toBe(true)
   })
 
-  it.skipIf(!PI_REPORTS_PENDING)('does not wait for a server that exits at once', { timeout: 60_000 }, async () => {
+  it('does not wait for a server that exits at once', { timeout: 60_000 }, async () => {
     const ws = withServer('false')
     expect(await parallel(ws, 40_000)).toBeLessThan(20_000)
     expect(await settle(() => leftovers(ws).length === 0), leftovers(ws).join('\n')).toBe(true)

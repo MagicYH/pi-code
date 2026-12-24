@@ -460,7 +460,7 @@ export default function claudeRulesExtension(pi: ExtensionAPI) {
   // read or edited rather than inlining it upfront.
   pi.on('tool_result', (event, ctx) => {
     if (attachTargets.length === 0 || rulesDisabled()) return
-    const rel = fileToolTarget(event)
+    const rel = fileToolTarget(event, ctx.cwd)
     if (rel === undefined) return
     // Realpath both sides (roots canonicalise at session_start): a tool reporting
     // the resolved real path in a symlinked checkout must still match.
