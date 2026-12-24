@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type ExitInfo, jsonlSplitter, RpcChild, RpcCommandError, type RpcEvent } from '../extensions/subagent/rpc-child.ts'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-pi-rpc.mjs', import.meta.url))
@@ -130,11 +130,14 @@ describe('RpcChild', () => {
     const raw = child as unknown as { proc: { stdin: NodeJS.WritableStream; stdout: NodeJS.EventEmitter } }
     raw.proc.stdin.write('not json\n')
     raw.proc.stdout.emit('data', Buffer.from('garbage line\n'))
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(events.some((event) => event.type === 'rpc_orphan_response')).toBe(true)
-    expect(events.some((event) => event.type === 'rpc_bad_line')).toBe(true)
-    expect(child.badLines).toBe(1)
-    await child.shutdown()
+    try {
+      // The answer comes once the fake has started, which can take seconds on a loaded runner.
+      await vi.waitFor(() => expect(events.some((event) => event.type === 'rpc_orphan_response')).toBe(true), { timeout: 10_000 })
+      expect(events.some((event) => event.type === 'rpc_bad_line')).toBe(true)
+      expect(child.badLines).toBe(1)
+    } finally {
+      await child.shutdown()
+    }
   })
 
   it('shuts down on EOF when the child cooperates', async () => {
