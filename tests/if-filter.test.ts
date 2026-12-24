@@ -1,3 +1,6 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { HookCommand } from '../extensions/hooks/config.ts'
@@ -86,17 +89,29 @@ describe('passesIfFilter', () => {
     expect(passesIfFilter(hookIf('Write(docs/**)'), target('write', { file_path: '/proj/sub/docs/a.md' }))).toBe(true)
   })
 
-  // pi's read/edit/write resolve `~`, a leading `@` and a file:// URL before they open a
+  // pi's read/edit/write resolve `~` and a file:// URL before they open a
   // file (internal/tool-target.ts asPiReadsIt, which the command allowed-tools guard in
   // commands.ts already applies). The hook `if` filter compared the raw string instead, so
   // a rule resolved against the real home while the target kept a literal `~` segment and
   // never matched: a block-capable PreToolUse guard silently never ran for exactly the
   // paths a prompt injection would name.
-  it.each([
-    ['a ~ path', '~/.ssh/authorized_keys'],
-    ['a leading @', '@/home/u/.ssh/authorized_keys'],
-  ])('matches a ~-rule against %s, as pi resolves it', (_label, input) => {
-    expect(passesIfFilter(hookIf('Edit(~/.ssh/*)'), target('edit', { path: input }))).toBe(true)
+  it('matches a ~-rule against a ~ path, as pi resolves it', () => {
+    expect(passesIfFilter(hookIf('Edit(~/.ssh/*)'), target('edit', { path: '~/.ssh/authorized_keys' }))).toBe(true)
+  })
+
+  it('matches a rule naming either the path as given or the file found under another spelling', () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'if-filter-'))
+    fs.writeFileSync(path.join(cwd, 'Shot 1\u202FPM.png'), '')
+    const read = { ...target('read', { path: 'Shot 1 PM.png' }), anchors: { ...anchors, cwd } }
+    expect(passesIfFilter(hookIf('Read(Shot 1 PM.png)'), read)).toBe(true)
+    expect(passesIfFilter(hookIf('Read(Shot 1\u202FPM.png)'), read)).toBe(true)
+    expect(passesIfFilter(hookIf('Read(Shot 2 PM.png)'), read)).toBe(false)
+    fs.rmSync(cwd, { recursive: true })
+  })
+
+  it('takes a leading @ as part of the name, as pi does', () => {
+    expect(passesIfFilter(hookIf('Edit(@secret/**)'), target('edit', { path: '@secret/key' }))).toBe(true)
+    expect(passesIfFilter(hookIf('Edit(secret/**)'), target('edit', { path: '@secret/key' }))).toBe(false)
   })
 
   // POSIX only, for the fixture rather than the behaviour: these anchors are POSIX paths,

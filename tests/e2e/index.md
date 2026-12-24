@@ -28,6 +28,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
 | [`prompt-preview.test.ts`](prompt-preview.test.ts) | Interactive pi in a tmux pane, with `UserPromptSubmit` hooks the test holds open and releases; reads the screen |
+| [`hook-paths.test.ts`](hook-paths.test.ts) | Headless runs (`pi -p`) with a `PreToolUse` hook that guards a folder |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
@@ -63,7 +64,7 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | Case | Script | Checks |
 |---|---|---|
 | waits out a server that never answers, and then does the work | `PARALLEL` | The server never answers. Each child waits for it for `MCP_TIMEOUT` (30 s) before it takes its task; the parent does not call that a failed start, and reports both results. No leftover processes. |
-| does not wait for a server that exits at once | `PARALLEL` | Both results within 20 s. Needs pi 1.11 or later, which says which servers are still connecting; skipped on the older pi devDependency, run by the pi canary workflow. No leftover processes. |
+| does not wait for a server that exits at once | `PARALLEL` | Both results within 20 s. No leftover processes. |
 
 ### `questions.test.ts` (RPC parent)
 
@@ -86,6 +87,13 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 |---|---|---|
 | shows a submitted prompt at once and names the hook it waits for | `PLAIN` | While the hook is held open the prompt is on screen, then `Waiting for hook:` names that hook and not the one that finished. Once released, the answer arrives, the line is gone, and the prompt is on screen exactly once. No leftover processes. |
 | takes a blocked prompt off the screen and says why | `PLAIN` | The prompt is on screen while the hook is held open; after it exits 2, its reason is shown, the prompt is gone and the model is not asked. No leftover processes. |
+
+### `hook-paths.test.ts` (headless)
+
+| Case | Script | Checks |
+|---|---|---|
+| blocks the read of a guarded folder whose name starts with @ | `SECRET` | The model reads `@secret/key.txt`; the hook is told that same path and blocks it, so the content never reaches the model. No leftover processes. |
+| lets that read through when another folder is guarded | `SECRET` | A guard on `secret/`, without the @, does not stop the read. No leftover processes. |
 
 ### `idle-compaction.test.ts` (real TUI via tmux)
 

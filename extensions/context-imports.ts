@@ -1480,7 +1480,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
   pi.on('tool_result', (event, ctx) => {
     // A nested file is a CLAUDE.md memory file too, which this variable turns off.
     if (process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS === '1') return
-    const rel = fileToolTarget(event)
+    const rel = fileToolTarget(event, ctx.cwd)
     if (rel === undefined) return
     // Repo-controlled text, gated like every other project file this extension adds.
     if (!projectApproved) return

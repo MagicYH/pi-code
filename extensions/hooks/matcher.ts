@@ -242,13 +242,17 @@ function matchesToolPattern(piName: string, input: Record<string, unknown> | nul
     case 'plugin_skill':
       return matchesSkillRules(str(input?.command), [pattern])
     default: {
-      // Normalised as pi's file tools resolve it (~, a leading @, a file:// URL), because
+      // Normalised as pi's file tools resolve it (~, a file:// URL), because
       // the rule side expands ~ against home too: comparing the raw string let an
       // `if: Edit(~/.ssh/*)` guard miss the very call it names. The value is normalised
       // rather than routed through fileToolTarget, which would drop every tool outside
       // read/edit/write and so stop matching rules that match today.
       const named = str(input?.path) || str(input?.file_path)
-      return named.length > 0 && matchesPathRules(asPiReadsIt(named), [pattern], anchors)
+      if (named.length === 0) return false
+      // The file pi finds may be spelled otherwise than the call (macOS puts a narrow space
+      // before PM). A rule may name either spelling, and missing one would skip the hook.
+      const spelled = [asPiReadsIt(named, piName, anchors.cwd), asPiReadsIt(named, 'write', anchors.cwd)]
+      return spelled.some((file) => matchesPathRules(file, [pattern], anchors))
     }
   }
 }

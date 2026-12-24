@@ -156,6 +156,7 @@ function orchestrator(context: Context) {
   if (first.includes('CONTEXT')) return contextScript(context)
   if (first.includes('ATTACH')) return attachScript(context)
   if (first.includes('IDLE')) return idleScript(context)
+  if (first.includes('SECRET')) return secretScript(context)
   if (first.includes('PLAIN')) return fauxAssistantMessage('PLAIN ANSWER')
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) return onNotice(messages, first, text)
@@ -244,6 +245,13 @@ function contextCounts(label: string, text: string): string {
 /** CONTEXT: what reached the system prompt, counted, so a test can see repeats go. */
 function contextScript(context: Context) {
   return fauxAssistantMessage(contextCounts('CONTEXT', systemText(context)))
+}
+
+/** SECRET: read a file below a folder whose name starts with @, then repeat what came back. */
+function secretScript(context: Context) {
+  const last = context.messages.at(-1)
+  if (last?.role !== 'toolResult') return fauxAssistantMessage([fauxToolCall('read', { path: '@secret/key.txt' })])
+  return fauxAssistantMessage(`SECRET ${textOf(last)}`)
 }
 
 /** ATTACH: touch a file below cwd, then count what its tool result carried. */

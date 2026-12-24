@@ -1138,7 +1138,7 @@ describe('allowed-tools argument scopes', () => {
   })
 
   it('judges the path pi will open, not the string the model wrote', async () => {
-    // pi's file tools strip a leading @, expand ~ and accept file:// before resolving. The
+    // pi's file tools expand ~ and accept file:// before resolving. The
     // guard resolved the raw string, so `~/secret/notes.md` became <cwd>/~/secret/notes.md,
     // matched `*.md` and was allowed, while pi read $HOME/secret/notes.md.
     const cwd = tempDir()
