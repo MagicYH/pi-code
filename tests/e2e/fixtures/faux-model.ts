@@ -16,8 +16,9 @@
  *             system prompt carried the routing rules, listed subagent among its tools and
  *             had the rules on when to use subagents
  *   QUEUE     (parent in rpc mode) start a, b and c, which all ask a question, then stay
- *             busy: sleep, answer c unasked, say BUSY DONE. The questions of a and b must
- *             come after that, merged into one notice; answer them, then report
+ *             busy: sleep until all three have asked, answer c unasked, say BUSY DONE. The
+ *             questions of a and b must come after that, merged into one notice; answer
+ *             them, then report
  *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
  *             (PLANNED). On the next prompt complete both and say whether the system
  *             prompt carried the todo reminder (FINISHED reminded=yes|no)
@@ -253,6 +254,16 @@ function attachScript(context: Context) {
 
 const ASKING = 'waiting for your answer'
 
+/** QUEUE's busy turn: sleep and list the subagents in turns until all three have asked,
+ * however slowly they started, then answer c. Two lists in a row must show it: a question
+ * takes up to 4 seconds to become a held notice (the stats call, then the batch window). */
+function busyStep(sleeps: number, lists: Message[]) {
+  if (sleeps > lists.length) return fauxAssistantMessage([fauxToolCall('subagent', { status: true })])
+  const allAsked = (list: Message): boolean => textOf(list).match(/asks: which color\?/g)?.length === 3
+  if (lists.length < 2 || !lists.slice(-2).every(allAsked)) return fauxAssistantMessage([fauxToolCall('bash', { command: 'sleep 4' })])
+  return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'c', message: 'ANSWER: red' })])
+}
+
 /** QUEUE, decided from the whole history: notices steered into the busy turn land after
  * tool results, so the last message alone does not say where the script is. */
 function queue(context: Context) {
@@ -262,8 +273,7 @@ function queue(context: Context) {
     const ask = (name: string): ToolArgs => ({ agent: 'general-purpose', task: 'WORK please', name })
     return fauxAssistantMessage([fauxToolCall('subagent', { tasks: [ask('a'), ask('b'), ask('c')] })])
   }
-  if (results('bash').length === 0) return fauxAssistantMessage([fauxToolCall('bash', { command: 'sleep 6' })])
-  if (results('subagent_message').length === 0) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: 'c', message: 'ANSWER: red' })])
+  if (results('subagent_message').length === 0) return busyStep(results('bash').length, results('subagent').slice(1))
   let asked = -1
   messages.forEach((message, index) => {
     if (message.role !== 'system' && textOf(message).includes(ASKING)) asked = index
