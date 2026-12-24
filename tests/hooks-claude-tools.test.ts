@@ -159,7 +159,10 @@ describe('hook file paths name the file pi opens', () => {
   // A file URL must name an absolute path of the platform: file:///etc/hosts has no drive
   // letter on Windows, and pi's own resolver rejects it there.
   const fileUrl = pathToFileURL(path.resolve('/etc/hosts')).href
-  const spellings = ['@types/a.ts', '@~/.ssh/id_rsa', '@/etc/hosts', fileUrl, '~/x', 'src/a.ts', '/abs/b.ts', 'plain\u00A0space.md', 'both\u3000ways.md', 'absent\u3000name.md', 'Shot 1.00 PM.png', "it's.md", 'caf\u00E9.md']
+  // With its drive on Windows: pi puts a rooted path without one on the drive of the
+  // process, pi-code on the drive of cwd, and the temporary cwd here may be on another.
+  const absolute = path.resolve('/abs/b.ts')
+  const spellings = ['@types/a.ts', '@~/.ssh/id_rsa', '@/etc/hosts', fileUrl, '~/x', 'src/a.ts', absolute, 'plain\u00A0space.md', 'both\u3000ways.md', 'absent\u3000name.md', 'Shot 1.00 PM.png', "it's.md", 'caf\u00E9.md']
 
   it.each(spellings)('read %s', async (spelling) => {
     const { resolveReadPath } = await import(PI_PATHS)
