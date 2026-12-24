@@ -251,6 +251,8 @@ const writeServers = (file: string, servers: Record<string, unknown>): void => {
 interface NativeApi {
   builtinMcp: boolean
   tools?: string[]
+  /** Namespaces pi.getPendingNamespaces() reports (pi 1.11 and later); absent on older pi. */
+  pending?: string[]
 }
 
 const setup = async (opts: { user?: Record<string, unknown>; project?: Record<string, unknown>; confirm?: () => Promise<boolean>; cwd?: string; native?: NativeApi } = {}): Promise<Harness> => {
@@ -278,6 +280,7 @@ const setup = async (opts: { user?: Record<string, unknown>; project?: Record<st
         unregisterMcpServer: (name: string) => nativeUnregistered.push(name),
         getCommands: () => (native.builtinMcp ? [{ name: 'mcp', source: 'extension', sourceInfo: { path: 'builtin:mcp', source: 'builtin', scope: 'user', origin: 'package' } }] : []),
         getAllTools: () => [...(native.tools ?? []), 'read', 'bash'].map((name) => ({ name, description: '', parameters: {} })),
+        ...(native.pending ? { getPendingNamespaces: () => (native.pending ?? []).map((name) => ({ namespace: { name }, ready: Promise.resolve() })) } : {}),
       }
     : {}
 
@@ -3618,6 +3621,43 @@ describe("native mode: pi 0.99's MCP connects the servers", () => {
 
     expect(Date.now() - started).toBeGreaterThanOrEqual(180)
     expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  it('stops holding a headless run once pi has given up on a server that brings no tools', async () => {
+    setEnv('MCP_TIMEOUT', '5000')
+    const pending = ['mcp__my_srv']
+    const harness = await setup({ user: { 'my-srv': { command: 'false' } }, native: { builtinMcp: true, tools: [], pending } })
+    await harness.sessionStart(true, true, false)
+    let released = false
+    const waiting = harness.fire('before_agent_start', false).then(() => {
+      released = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(released).toBe(false)
+
+    pending.length = 0
+    const failed = Date.now()
+    await waiting
+    expect(Date.now() - failed).toBeLessThan(1000)
+  })
+
+  it('does not hold a headless run for a server that failed before the first prompt', async () => {
+    setEnv('MCP_TIMEOUT', '5000')
+    const harness = await setup({ user: { srv: { command: 'false' } }, native: { builtinMcp: true, tools: [], pending: [] } })
+    await harness.sessionStart(true, true, false)
+    const started = Date.now()
+    await harness.fire('before_agent_start', false)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  // pi never reports a server whose tools are declared at once as pending.
+  it('keeps holding a headless run for an alwaysLoad server without tools', async () => {
+    setEnv('MCP_TIMEOUT', '600')
+    const harness = await setup({ user: { srv: { command: 'node', alwaysLoad: true } }, native: { builtinMcp: true, tools: [], pending: [] } })
+    await harness.sessionStart(true, true, false)
+    const started = Date.now()
+    await harness.fire('before_agent_start', false)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(580)
   })
 
   it('does not hold an interactive session for the servers it handed to pi', async () => {

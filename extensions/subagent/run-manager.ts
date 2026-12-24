@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { connectTimeoutMs, MAX_TIMER_MS } from '../internal/mcp-timeout.ts'
 import { sharedSlot } from '../internal/shared-slot.ts'
 import { errorMessage } from '../internal/values.ts'
 import { taskWithStartContext } from './child.ts'
@@ -534,7 +535,10 @@ export class RunManager {
       this.ensureSegment(run, false)
       run.lastActiveAt = this.deps.now()
       this.changed()
-      const accepted = await child.call<{ disposition?: string }>({ type: 'prompt', message: first, streamingBehavior: 'steer' }, this.config.timeouts.prompt)
+      // The child answers its first prompt only once it has waited for its MCP servers, for up
+      // to MCP_TIMEOUT (mcp/index.ts waitForNativeTools).
+      const patience = Math.min(this.config.timeouts.prompt + connectTimeoutMs(), MAX_TIMER_MS)
+      const accepted = await child.call<{ disposition?: string }>({ type: 'prompt', message: first, streamingBehavior: 'steer' }, patience)
       if (run.generation !== gen) return
       run.handshaking = undefined
       run.wasInterrupted = undefined

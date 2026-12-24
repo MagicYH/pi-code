@@ -17,3 +17,7 @@ Append only, newest last.
 
 - Created `subagents/resume-design.md`.
 - `subagents/messaging-design.md`: restoring subagents after a restart is no longer a non-goal, and D-10 links to the new page.
+
+## [2026-12-24] ingest | Subagent start and MCP servers
+
+- `subagents/messaging-design.md` §6.5: the first `prompt` of a process gets `MCP_TIMEOUT` on top of its 30 s. Evidence: with an MCP server that exits at once, every subagent failed with `prompt got no answer within 30000 ms`, because the child waited 30 s for the server too.

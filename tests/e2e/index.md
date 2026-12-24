@@ -24,6 +24,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
+| [`mcp-startup.test.ts`](mcp-startup.test.ts) | `pi --mode rpc` as the parent, with an MCP server in the Claude config that brings no tools |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
@@ -55,6 +56,13 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | leaves the session usable without pi-code, and lists the subagents again once it is back | `TRIO` | With pi-code removed from `settings.json`, the session loads with the same messages, none of them a `subagent-run` record, and answers a prompt; the records stay in the file. With it back, `/tasks` lists the three; the model has the tools again with `--tools +subagent,+subagent_message` (pi keeps tools a session dropped inactive), and b resumes. No leftover processes. |
 | does not keep a headless run waiting for an interrupted subagent, or lose them to a rewound branch | `TRIO` | `pi -c -p` answers and exits. With the session's leaf moved back to its first message, as `/tree` does, all three are still listed. No leftover processes. |
 | shows the three subagents again without starting any, and /tasks send resumes one | `TRIO` (TUI) | After `/quit` and `pi -c` the widget shows the three with their states, and no child process exists. `/tasks send b` resumes it. `/tasks stop all` clears the widget. No leftover processes. |
+
+### `mcp-startup.test.ts` (RPC parent)
+
+| Case | Script | Checks |
+|---|---|---|
+| waits out a server that never answers, and then does the work | `PARALLEL` | The server never answers. Each child waits for it for `MCP_TIMEOUT` (30 s) before it takes its task; the parent does not call that a failed start, and reports both results. No leftover processes. |
+| does not wait for a server that exits at once | `PARALLEL` | Both results within 20 s. Needs pi 1.11 or later, which says which servers are still connecting; skipped on the older pi devDependency, run by the pi canary workflow. No leftover processes. |
 
 ### `questions.test.ts` (RPC parent)
 

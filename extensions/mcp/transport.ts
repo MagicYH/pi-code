@@ -17,6 +17,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { WebSocketClientTransport } from '@modelcontextprotocol/sdk/client/websocket.js'
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { FileOAuthProvider, type OAuthServerConfig } from '../internal/mcp-oauth.ts'
+import { connectTimeoutMs, envTimeout, MAX_TIMER_MS } from '../internal/mcp-timeout.ts'
 import { PACKAGE_VERSION } from '../internal/package-version.ts'
 import { resolveShell } from '../internal/shell-resolve.ts'
 import { parseNumericEnv } from '../internal/values.ts'
@@ -24,8 +25,6 @@ import { isUnauthorized, OAuthRequiredError } from './auth-errors.ts'
 import { expandCwd, type HttpServerConfig, interpolateEnv, type ServerConfig, type StdioServerConfig } from './config.ts'
 import { runInteractiveOAuth, serializeInteractiveOAuth } from './oauth-flow.ts'
 
-// Claude's MCP_TIMEOUT default: 30 seconds per connect attempt.
-const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
 // Claude's MCP_TOOL_TIMEOUT default is effectively hours: the per-call wall-clock budget
 // is only a ceiling, and the idle timeout below is the real guard. 4h matches that model,
 // so a legitimately slow-but-progressing tool is not killed at the old 2 minutes.
@@ -37,23 +36,7 @@ const DEFAULT_CALL_TIMEOUT_MS = 14_400_000
 const DEFAULT_CALL_IDLE_TIMEOUT_MS = 300_000
 const DEFAULT_STDIO_CALL_IDLE_TIMEOUT_MS = 1_800_000
 
-/** Claude's numeric env vars accept scientific notation and digit-separator spellings
- * (2e3 as 2000, 64_000 as 64000). A non-numeric value is undefined, not zero. */
-/** The longest delay setTimeout holds: it keeps the delay in 32 bits, and a larger one fires
- * after 1 ms. A user's "never" (3000000000) made every call time out at once, so a timeout
- * is clamped to this, about 24.8 days. */
-export const MAX_TIMER_MS = 2_147_483_647
-
-/** A positive-integer env override, or the default when unset or unparseable. */
-function envTimeout(name: string, fallback: number): number {
-  const raw = process.env[name]
-  if (raw === undefined) return fallback
-  const value = parseNumericEnv(raw)
-  return value !== undefined && value > 0 ? Math.min(Math.floor(value), MAX_TIMER_MS) : fallback
-}
-
-// Claude honors MCP_TIMEOUT (connect) and MCP_TOOL_TIMEOUT (per-call), both in ms.
-export const connectTimeoutMs = (): number => envTimeout('MCP_TIMEOUT', DEFAULT_CONNECT_TIMEOUT_MS)
+// Claude honors MCP_TIMEOUT (connect, connectTimeoutMs) and MCP_TOOL_TIMEOUT (per-call), both in ms.
 export const callTimeoutMs = (): number => envTimeout('MCP_TOOL_TIMEOUT', DEFAULT_CALL_TIMEOUT_MS)
 
 // Claude: "How long blocking MCP startup waits, in milliseconds, for the connection
