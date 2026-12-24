@@ -216,7 +216,8 @@ const setupExtension = () => {
       handler('tool_result')({ type: 'tool_result', toolCallId: 't1', toolName, input: opts.input ?? {}, content: opts.content ?? [], details: opts.details, isError: opts.isError ?? false }, { ...defaultCtx, ...ctxOverride }),
     toolExecutionEnd: (toolName: string, toolCallId = 't1', ctxOverride: Record<string, unknown> = {}) => handler('tool_execution_end')({ type: 'tool_execution_end', toolCallId, toolName, result: {}, isError: true }, { ...defaultCtx, ...ctxOverride }),
     userBash: (command: string, ctxOverride: Record<string, unknown> = {}) => handler('user_bash')({ type: 'user_bash', command, excludeFromContext: false, cwd: '/proj' }, { ...defaultCtx, ...ctxOverride }),
-    input: (text: string, source = 'interactive', streamingBehavior?: 'steer' | 'followUp') => handler('input')({ text, source, streamingBehavior }, defaultCtx),
+    input: (text: string, source = 'interactive', streamingBehavior?: 'steer' | 'followUp', ctxOverride: Record<string, unknown> = {}) => handler('input')({ text, source, streamingBehavior }, { ...defaultCtx, ...ctxOverride }),
+    messageStart: (role: string, ctx: Record<string, unknown>) => handler('message_start')({ message: { role } }, { ...defaultCtx, ...ctx }),
     agentEnd: (messages: unknown[] = []) => handler('agent_end')({ messages }, defaultCtx),
     modelSelect: (to: string, from?: string, source = 'set') => handler('model_select')({ model: { id: to, name: to }, previousModel: from ? { id: from, name: from } : undefined, source }, defaultCtx),
     agentSettled: () => handler('agent_settled')({}, defaultCtx),
@@ -894,7 +895,7 @@ describe('malformed hook config', () => {
 
 describe('hooks extension registration', () => {
   it('subscribes to the lifecycle events it bridges', () => {
-    expect(setupExtension().registered).toEqual(['session_start', 'before_agent_start', 'tool_call', 'tool_execution_end', 'tool_result', 'user_bash', 'input', 'agent_end', 'session_before_compact', 'session_compact', 'model_select', 'session_shutdown'])
+    expect(setupExtension().registered).toEqual(['session_start', 'before_agent_start', 'tool_call', 'tool_execution_end', 'tool_result', 'user_bash', 'input', 'message_start', 'agent_end', 'session_before_compact', 'session_compact', 'model_select', 'session_shutdown'])
   })
 })
 
@@ -1575,6 +1576,61 @@ describe('hooks extension UserPromptSubmit', () => {
     const ext = await withPromptHooks([{ command: 'audit' }])
     expect(await ext.input('ship it')).toEqual({ action: 'continue' })
     expect(JSON.parse(recordFor('audit').stdin)).toEqual({ ...COMMON, hook_event_name: 'UserPromptSubmit', prompt: 'ship it' })
+  })
+
+  describe('in the TUI', () => {
+    /** A prompt held by a hook, and whether its preview is on screen. */
+    const heldPrompt = async (streamingBehavior?: 'steer') => {
+      const ext = await withPromptHooks([{ command: 'audit' }])
+      script('audit', { hang: true })
+      vi.stubEnv('PI_CODE_SUBAGENT', '')
+      let shown = false
+      const ctx = {
+        hasUI: true,
+        mode: 'tui',
+        isIdle: () => streamingBehavior === undefined,
+        ui: { notify: () => {}, setWidget: (_key: string, widget: unknown) => (shown = widget !== undefined) },
+      }
+      const answer = ext.input('ship it', 'interactive', streamingBehavior, ctx)
+      await Promise.resolve()
+      const end = (code: number): Promise<unknown> => {
+        hoisted.live[0].emit('close', code)
+        return answer
+      }
+      return { ext, ctx, shown: () => shown, end }
+    }
+    afterEach(() => vi.unstubAllEnvs())
+
+    it('shows the prompt while its hook runs, until pi draws the user message', async () => {
+      const { ext, ctx, shown, end } = await heldPrompt()
+      expect(shown()).toBe(true)
+      expect(await end(0)).toEqual({ action: 'continue' })
+      await ext.messageStart('assistant', ctx)
+      expect(shown()).toBe(true)
+      await ext.messageStart('user', ctx)
+      expect(shown()).toBe(false)
+    })
+
+    it('takes the prompt down at once when the hook blocks it', async () => {
+      const { shown, end } = await heldPrompt()
+      expect(await end(2)).toEqual({ action: 'handled' })
+      expect(shown()).toBe(false)
+    })
+
+    it('takes a prompt typed mid-stream down with its hook', async () => {
+      const { shown, end } = await heldPrompt('steer')
+      expect(shown()).toBe(true)
+      expect(await end(0)).toEqual({ action: 'continue' })
+      expect(shown()).toBe(false)
+    })
+
+    it('takes the prompt down when the session ends', async () => {
+      const { ext, ctx, shown, end } = await heldPrompt()
+      await ext.shutdown('reload', ctx)
+      expect(shown()).toBe(false)
+      await end(0)
+      expect(shown()).toBe(false)
+    })
   })
 
   it('does not run on extension-injected input', async () => {

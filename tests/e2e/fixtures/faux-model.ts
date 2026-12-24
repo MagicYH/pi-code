@@ -156,6 +156,7 @@ function orchestrator(context: Context) {
   if (first.includes('CONTEXT')) return contextScript(context)
   if (first.includes('ATTACH')) return attachScript(context)
   if (first.includes('IDLE')) return idleScript(context)
+  if (first.includes('PLAIN')) return fauxAssistantMessage('PLAIN ANSWER')
   if (last?.role === 'toolResult') return first.includes('CANCEL') ? cancelStep(last, text) : fauxAssistantMessage(`ok: ${text.slice(0, 40)}`)
   if (text.includes('<subagent-notification>')) return onNotice(messages, first, text)
   const call = FIRST_CALL.find(([keyword]) => first.includes(keyword))?.[1] ?? { agent: 'general-purpose', task: 'WORK please', name: 'w1' }
