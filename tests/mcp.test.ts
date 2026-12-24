@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type CliSettings, setCliSettingsReader } from '../extensions/internal/cli-settings.ts'
+import { connectTimeoutMs } from '../extensions/internal/mcp-timeout.ts'
 import {
   applyServerPolicy,
   formatPromptCommandName,
@@ -24,7 +25,7 @@ import {
   urlPatternMatches,
   userConfigPaths,
 } from '../extensions/mcp/index.ts'
-import { callTimeoutMs, connectTimeoutMs, serverCallTuning } from '../extensions/mcp/transport.ts'
+import { callTimeoutMs, serverCallTuning } from '../extensions/mcp/transport.ts'
 
 describe('timeouts beyond what a timer can hold', () => {
   // setTimeout stores its delay in 32 bits. A larger one fires after 1 ms (and Node prints

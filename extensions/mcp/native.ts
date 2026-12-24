@@ -7,9 +7,10 @@ import * as os from 'node:os'
 import type { McpServerConfig } from '@earendil-works/pi-coding-agent'
 import type { McpToolAlias } from '../internal/mcp-alias.ts'
 import { envCallbackPort } from '../internal/mcp-oauth.ts'
+import { MAX_TIMER_MS } from '../internal/mcp-timeout.ts'
 import { type HttpServerConfig, interpolateEnv, type ServerConfig, type StdioServerConfig } from './config.ts'
 import type { McpPolicy } from './policy.ts'
-import { callBudgetMs, MAX_TIMER_MS, type SessionDirs } from './transport.ts'
+import { callBudgetMs, type SessionDirs } from './transport.ts'
 
 export interface NativeServer {
   name: string

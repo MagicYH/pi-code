@@ -23,6 +23,7 @@
  *   FAKE_PI_BOOT_FAIL     write to stderr and exit 2 at once
  *   FAKE_PI_SPLIT         write stdout one byte at a time (splits multi-byte chars)
  *   FAKE_PI_REJECT_PROMPT answer every prompt with success:false
+ *   FAKE_PI_ACCEPT_DELAY  take up a prompt only after this many milliseconds
  *   FAKE_PI_MESSAGE_COUNT override get_state's messageCount
  *   FAKE_PI_SESSION_FILE  override get_state's sessionFile
  *   FAKE_PI_LATE_PROMPT_REPLY  answer a prompt only after the turn it started has settled
@@ -223,6 +224,7 @@ async function handle(command) {
         out({ type: 'response', id: command.id, command: 'prompt', success: false, error: 'prompt rejected' })
         return
       }
+      if (env.FAKE_PI_ACCEPT_DELAY) await new Promise((resolve) => setTimeout(resolve, Number(env.FAKE_PI_ACCEPT_DELAY)))
       if (running) {
         if (command.streamingBehavior === 'followUp') followUp.push(command.message)
         else steering.push(command.message)

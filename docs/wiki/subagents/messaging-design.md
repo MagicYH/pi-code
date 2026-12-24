@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-12-23
+last_updated: 2026-12-24
 ---
 
 # Subagent 全异步与双向通信：技术设计
@@ -412,7 +412,7 @@ class RpcCommandError extends Error { kind: 'timeout' | 'exited' | 'rejected' | 
 | 命令 | 用途 | 超时 |
 |---|---|---|
 | `get_state` | 握手；重建校验 | 15 s |
-| `prompt` | 首个任务、空闲时的消息、运行中插入的消息（§7.1） | 30 s（只等"被接受"，不等这一轮结束） |
+| `prompt` | 首个任务、空闲时的消息、运行中插入的消息（§7.1） | 30 s（只等"被接受"，不等这一轮结束）；进程启动后的第一条另加 `MCP_TIMEOUT`（默认 30 s），因为子 agent 会先等 MCP 服务注册工具，再接受任务 |
 | `clear_queue` | interrupt 和停止前清空队列 | 5 s |
 | `abort` | interrupt、maxTurns、停止 | 15 s（pi 要等子 agent 停下来才响应） |
 | `get_session_stats` | `status` 详情里显示 context 占用 | 5 s，失败则不显示 |
