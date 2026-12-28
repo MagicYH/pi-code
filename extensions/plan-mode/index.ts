@@ -20,6 +20,7 @@ import { Type } from 'typebox'
 import { hasHumanUI } from '../internal/human-ui.ts'
 
 import { PLAN_MODE_CHANNEL } from '../internal/plan-mode-state.ts'
+import { setOrderedWidget } from '../internal/widget-order.ts'
 import { extractTodoItems, isSafeCommand, markCompletedSteps, planToTodos, restoredPlanState, type TodoItem } from './utils.ts'
 
 // Tools
@@ -130,9 +131,9 @@ export default function planModeExtension(pi: ExtensionAPI): void {
         }
         return `${ctx.ui.theme.fg('muted', '☐ ')}${item.text}`
       })
-      ctx.ui.setWidget('plan-todos', lines)
+      setOrderedWidget(ctx.ui, 'plan-todos', lines)
     } else {
-      ctx.ui.setWidget('plan-todos', undefined)
+      setOrderedWidget(ctx.ui, 'plan-todos', undefined)
     }
   }
 

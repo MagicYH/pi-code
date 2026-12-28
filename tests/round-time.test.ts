@@ -21,13 +21,26 @@ function drive(mode = 'tui') {
       shown.push(data.workedMs)
     },
   } as never)
-  const emit = (name: string, event: unknown = {}) => handlers.get(name)?.(event, { mode })
+  let widget: { render: (width: number) => string[] } | undefined
+  const requestRender = vi.fn()
+  const theme = { fg: (_color: string, text: string) => text }
+  const ui = {
+    setWidget: (key: string, content: ((tui: unknown, theme: unknown) => typeof widget) | undefined) => {
+      expect(key).toBe('round-time')
+      widget = content?.({ requestRender }, theme)
+    },
+  }
+  const emit = (name: string, event: unknown = {}) => handlers.get(name)?.(event, { mode, ui })
   return {
     shown,
     emit,
+    requestRender,
+    /** The line above the editor. */
+    line: () => widget?.render(80).join('').trim(),
     turn: (ms: number, stopReason = 'stop') => {
+      emit('turn_start')
       vi.advanceTimersByTime(ms)
-      emit('turn_end', { message: { role: 'assistant', stopReason } })
+      emit('turn_end', { message: { role: 'assistant', stopReason }, toolResults: stopReason === 'toolUse' ? [{}] : [] })
     },
     settle: () => {
       emit('agent_end')
@@ -37,7 +50,7 @@ function drive(mode = 'tui') {
       emit('before_agent_start')
       emit('agent_start')
     },
-    render: (data?: RoundTime) => renderer?.({ data }, {}, { fg: (_color: string, text: string) => text })?.render(80),
+    render: (data?: RoundTime) => renderer?.({ data }, {}, theme)?.render(80),
   }
 }
 
@@ -114,5 +127,60 @@ describe('round time', () => {
     h.turn(1000)
     h.settle()
     expect(h.shown).toEqual([])
+    expect(h.line()).toBeUndefined()
+  })
+})
+
+describe('the line above the editor', () => {
+  it('counts while the agent works, stands still once it stops, and starts over with the next round', () => {
+    const h = drive()
+    expect(h.line()).toBeUndefined()
+    h.start()
+    expect(h.line()).toBe('⏱ Working 0s')
+    h.turn(3000, 'toolUse')
+    expect(h.requestRender).toHaveBeenCalledTimes(3)
+    vi.advanceTimersByTime(1000)
+    expect(h.line()).toBe('⏱ Working 4s')
+    h.turn(2000)
+    // Stopped at the conclusion, though pi has yet to settle.
+    vi.advanceTimersByTime(30_000)
+    expect(h.line()).toBe('⏱ Worked for 6s')
+    h.settle()
+    h.requestRender.mockClear()
+    vi.advanceTimersByTime(60_000)
+    expect(h.line()).toBe('⏱ Worked for 6s')
+    expect(h.requestRender).not.toHaveBeenCalled()
+    h.start()
+    expect(h.line()).toBe('⏱ Working 0s')
+  })
+
+  it('counts on when a round that looked over continues', () => {
+    const h = drive()
+    h.start()
+    h.turn(2000)
+    h.emit('agent_end')
+    vi.advanceTimersByTime(1000)
+    h.emit('agent_start')
+    h.emit('turn_start')
+    expect(h.line()).toBe('⏱ Working 3s')
+  })
+
+  it.each(['aborted', 'error'])('stops when the round ends %s', (stopReason) => {
+    const h = drive()
+    h.start()
+    h.turn(2000, stopReason)
+    h.settle()
+    vi.advanceTimersByTime(5000)
+    expect(h.line()).toBe('⏱ Worked for 2s')
+  })
+
+  it('goes with the session', () => {
+    const h = drive()
+    h.start()
+    h.emit('session_shutdown')
+    expect(h.line()).toBeUndefined()
+    h.requestRender.mockClear()
+    vi.advanceTimersByTime(5000)
+    expect(h.requestRender).not.toHaveBeenCalled()
   })
 })

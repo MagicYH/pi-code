@@ -21,13 +21,13 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | File | What it is |
 |---|---|
 | [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
-| [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time line on the screen and in the session file |
+| [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time above the editor, in the conversation and in the session file |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
 ## Cases
@@ -89,6 +89,7 @@ Settings: `PI_CODE_IDLE_COMPACTION_MINUTES` of 3 or 6 seconds, `PI_CODE_IDLE_COM
 | Case | Script | Checks |
 |---|---|---|
 | shows a time each time the agent stops, without the wait for the subagent, and again after a resume | `ASK` | The agent stops three times: after starting the subagent, after answering its question, and with `REPORT`. Each stop has a line `Worked for …`, the last one below `REPORT`, and the session file holds one `round-time` entry per stop. The subagent sleeps a second before its question; that wait is between rounds, not in one. After `/quit` and `pi -c` the lines are on screen again. No leftover processes. |
+| counts above the editor while the agent works and stands still once it stops, below the todos and the subagents | `PANELS` | `⏱ Working …s` counts while the agent sits in a five-second command. After `PANELS UP` it reads `⏱ Worked for …s` and does not change while subagent b's running time counts on. Top to bottom: todo list, subagents widget, this line, the editor. No leftover processes. |
 
 ### `context-dedup.test.ts` (headless, and the TUI through tmux)
 

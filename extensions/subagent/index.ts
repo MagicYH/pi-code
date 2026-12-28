@@ -33,6 +33,7 @@ import { sessionHasTurns, sessionMailbox } from '../internal/session-mailbox.ts'
 import { sharedSlot } from '../internal/shared-slot.ts'
 import { SUBAGENT_CHANNEL } from '../internal/subagent-events.ts'
 import { runSubagentStartHooks } from '../internal/subagent-hooks.ts'
+import { setOrderedWidget } from '../internal/widget-order.ts'
 import { skillDirs } from '../skills.ts'
 import { type AgentConfig, type AgentScope, discoverAgents } from './agents.ts'
 import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
@@ -292,10 +293,10 @@ export default function subagentExtension(pi: ExtensionAPI) {
       if (active.length === 0 || runs.length <= WIDGET_MAX_RUNS) expanded = false
       try {
         if (active.length === 0) {
-          ctx.ui.setWidget('subagents', undefined)
+          setOrderedWidget(ctx.ui, 'subagents', undefined)
           return
         }
-        ctx.ui.setWidget('subagents', (tui) => subagentWidget(tui, (view) => widgetLines(runs, WIDGET_MAX_RUNS, { ...view, expanded, shortcut: WIDGET_SHORTCUT }), toggle, WIDGET_MAX_RUNS))
+        setOrderedWidget(ctx.ui, 'subagents', (tui) => subagentWidget(tui, (view) => widgetLines(runs, WIDGET_MAX_RUNS, { ...view, expanded, shortcut: WIDGET_SHORTCUT }), toggle, WIDGET_MAX_RUNS))
         if (active.some((run) => run.segment)) tick = setTimeout(render, WIDGET_TICK_MS)
       } catch {
         // the session was replaced between the change and this refresh
@@ -309,6 +310,11 @@ export default function subagentExtension(pi: ExtensionAPI) {
       if (toggleWidget === toggle) toggleWidget = undefined
       if (timer !== undefined) clearTimeout(timer)
       clearTimeout(tick)
+      try {
+        setOrderedWidget(ctx.ui, 'subagents', undefined)
+      } catch {
+        // the session was replaced, and its widgets with it
+      }
     }
     render()
   }

@@ -29,6 +29,7 @@ import { hasHumanUI } from './internal/human-ui.ts'
 import { addPromptSection } from './internal/prompt-options.ts'
 
 import { stringEnum } from './internal/string-enum.ts'
+import { setOrderedWidget } from './internal/widget-order.ts'
 
 type TodoStatus = 'pending' | 'in_progress' | 'completed'
 type TodoAction = 'add' | 'start' | 'complete' | 'delete' | 'clear' | 'list'
@@ -188,20 +189,16 @@ class TodoOverlay {
       this.tui?.requestRender()
       return
     }
-    this.uiCtx.setWidget(
-      WIDGET_KEY,
-      (tui, theme) => {
-        this.tui = tui
-        return {
-          render: (width: number) => this.renderWidget(theme, width),
-          invalidate: () => {
-            this.widgetRegistered = false
-            this.tui = undefined
-          },
-        }
-      },
-      { placement: 'aboveEditor' },
-    )
+    setOrderedWidget(this.uiCtx, WIDGET_KEY, (tui, theme) => {
+      this.tui = tui
+      return {
+        render: (width: number) => this.renderWidget(theme, width),
+        invalidate: () => {
+          this.widgetRegistered = false
+          this.tui = undefined
+        },
+      }
+    })
     this.widgetRegistered = true
   }
 
@@ -212,7 +209,7 @@ class TodoOverlay {
 
   private hide(): void {
     if (!this.widgetRegistered) return
-    this.uiCtx?.setWidget(WIDGET_KEY, undefined)
+    if (this.uiCtx) setOrderedWidget(this.uiCtx, WIDGET_KEY, undefined)
     this.widgetRegistered = false
     this.tui = undefined
   }
