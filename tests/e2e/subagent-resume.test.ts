@@ -9,7 +9,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, hasTmux, leftovers, PI_CLI, piEnv, SETTINGS, settle, startTui, type Workspace, widgetOnScreen, workspace } from './helpers.ts'
+import { E2E_SUPPORTED, hasTmux, leftovers, PI_CLI, piEnv, SETTINGS, settle, startTui, untimed, type Workspace, widgetOnScreen, workspace } from './helpers.ts'
 
 interface Message {
   role: string
@@ -321,7 +321,7 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget after pi restart
     try {
       expect(await settle(first.shows('faux-1'), 30_000), first.screen()).toBe(true)
       first.tmux('send-keys', 'TRIO', 'Enter')
-      expect(await settle(first.shows('subagents: 1 running · 2 idle · 1 needs input', '● b (general-purpose) running — LONG job'), 30_000), first.screen()).toBe(true)
+      expect(await settle(first.shows('subagents: 1 running · 2 idle · 1 needs input', '● b (general-purpose) running ', 's — LONG job'), 30_000), first.screen()).toBe(true)
       first.tmux('send-keys', '/quit', 'Enter')
       expect(await settle(() => leftovers(ws).length === 0, 20_000), leftovers(ws).join('\n')).toBe(true)
     } finally {
@@ -333,8 +333,8 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget after pi restart
 
     const { tmux, screen, shows } = startTui(ws, {}, ['-c'])
     try {
-      const widget = ['subagents: 2 idle · 1 interrupted · 1 needs input', '? c (general-purpose) needs input', '○ a (general-purpose) idle — did one [asked=yes]', '‖ b (general-purpose) interrupted — LONG job']
-      expect(await settle(shows(...widget), 30_000), screen()).toBe(true)
+      const widget = ['subagents: 2 idle · 1 interrupted · 1 needs input', '? c (general-purpose) needs input, ran <time> — ', '○ a (general-purpose) idle, ran <time> — did one [asked=yes]', '‖ b (general-purpose) interrupted — LONG job']
+      expect(await settle(() => widget.every((line) => untimed(screen()).includes(line)), 30_000), screen()).toBe(true)
       // Only the tmux server and pi itself: showing them starts no child.
       expect(
         leftovers(ws).filter((line) => !line.includes('tmux')),
@@ -342,7 +342,7 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget after pi restart
       ).toHaveLength(1)
 
       tmux('send-keys', '/tasks send b RECALL', 'Enter')
-      expect(await settle(shows('b (general-purpose) idle — recalled', 'interrupted=yes'), 30_000), screen()).toBe(true)
+      expect(await settle(() => shows('interrupted=yes')() && untimed(screen()).includes('b (general-purpose) idle, ran <time> — recalled'), 30_000), screen()).toBe(true)
       tmux('send-keys', '/tasks stop all', 'Enter')
       expect(await settle(() => widgetOnScreen(screen()).length === 0, 20_000), screen()).toBe(true)
     } finally {

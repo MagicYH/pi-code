@@ -685,7 +685,7 @@ describe('widget', () => {
     const shown = (widget: unknown): string[] => (typeof widget === 'function' ? widget({ terminal: { rows: 40 } }, {}).render(300) : []).map((line: string) => line.slice(1).trimEnd())
     const run = runOf(await call(h, { agent: 'scout', task: '[[needs:which db?]]' }, ctx))
     await waitFor(() => ctx.ui.setWidget.mock.calls.some(([, widget]) => String(shown(widget)[0]).includes('1 needs input')))
-    expect(shown(ctx.ui.setWidget.mock.lastCall?.[1])).toEqual([expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/), expect.stringMatching(new RegExp(`^  \\? ${run.id} \\(scout\\) needs input — done: Task: \\[\\[needs:which db\\?\\]\\].* — asks: which db\\?$`))])
+    expect(shown(ctx.ui.setWidget.mock.lastCall?.[1])).toEqual([expect.stringMatching(/^subagents: 1 idle · 1 needs input · \$0\.01$/), expect.stringMatching(new RegExp(`^  \\? ${run.id} \\(scout\\) needs input, ran \\d+s — done: Task: \\[\\[needs:which db\\?\\]\\].* — asks: which db\\?$`))])
 
     await call(h, { cancel: run.id }, ctx)
     await waitFor(() => ctx.ui.setWidget.mock.lastCall?.[1] === undefined)

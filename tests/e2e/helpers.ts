@@ -107,6 +107,9 @@ export function startTui(ws: Workspace, extra: Record<string, string> = {}, args
   return { tmux, screen, shows }
 }
 
+/** Screen text with the subagents' running times, which vary, replaced by `<time>`. */
+export const untimed = (text: string): string => text.replace(/ (running|idle, ran|needs input, ran|stopped, ran) \d+\w*/g, ' $1 <time>')
+
 /** The subagents widget's lines on screen from its header, without the TUI's own indent. */
 export function widgetOnScreen(screen: string): string[] {
   const lines = screen.split('\n')

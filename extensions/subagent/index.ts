@@ -55,6 +55,8 @@ export { formatTokens, getFinalOutput } from './render.ts'
 export { getPiInvocation } from './run.ts'
 
 const WIDGET_THROTTLE_MS = 500
+/** How often the widget is redrawn while a subagent runs, for its running time. */
+const WIDGET_TICK_MS = 1000
 /** Subagents the TUI widget lists under its header, active first. */
 const WIDGET_MAX_RUNS = 5
 /** Lists every subagent in the TUI widget, or only the first few again. */
@@ -270,6 +272,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
   const showWidget = (ctx: ExtensionContext): void => {
     if (ctx.mode !== 'tui') return
     let timer: NodeJS.Timeout | undefined
+    let tick: NodeJS.Timeout | undefined
     // A click on the widget or the shortcut lists every run, another goes back to the first few.
     let expanded = false
     const toggle = (): boolean => {
@@ -280,7 +283,9 @@ export default function subagentExtension(pi: ExtensionAPI) {
     }
     toggleWidget = toggle
     const render = (): void => {
+      clearTimeout(timer)
       timer = undefined
+      clearTimeout(tick)
       const runs = ownRuns()
       const active = runs.filter((run) => ['running', 'queued', 'idle', 'interrupted', 'stopping'].includes(visibleState(run.state)))
       // Start collapsed again once nothing is folded away, or the widget goes.
@@ -291,6 +296,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
           return
         }
         ctx.ui.setWidget('subagents', (tui) => subagentWidget(tui, (view) => widgetLines(runs, WIDGET_MAX_RUNS, { ...view, expanded, shortcut: WIDGET_SHORTCUT }), toggle, WIDGET_MAX_RUNS))
+        if (active.some((run) => run.segment)) tick = setTimeout(render, WIDGET_TICK_MS)
       } catch {
         // the session was replaced between the change and this refresh
       }
@@ -302,6 +308,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
       off()
       if (toggleWidget === toggle) toggleWidget = undefined
       if (timer !== undefined) clearTimeout(timer)
+      clearTimeout(tick)
     }
     render()
   }
