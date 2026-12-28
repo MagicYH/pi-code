@@ -20,8 +20,8 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 
 | File | What it is |
 |---|---|
-| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
+| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, `runPi` (one headless run), and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`) |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
 | [`mcp-startup.test.ts`](mcp-startup.test.ts) | `pi --mode rpc` as the parent, with an MCP server in the Claude config that brings no tools |
@@ -30,6 +30,8 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`prompt-preview.test.ts`](prompt-preview.test.ts) | Interactive pi in a tmux pane, with `UserPromptSubmit` hooks the test holds open and releases; reads the screen |
 | [`hook-paths.test.ts`](hook-paths.test.ts) | Headless runs (`pi -p`) with a `PreToolUse` hook that guards a folder |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
+| [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time above the editor, in the conversation and in the session file |
+| [`plugin-mcp.test.ts`](plugin-mcp.test.ts) | Headless runs with an installed Claude plugin that ships an MCP server |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
 ## Cases
@@ -76,7 +78,7 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 
 | Case | Script | Checks |
 |---|---|---|
-| lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given, an idle one its `SUMMARY`. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
+| lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given and a running time that keeps counting while the main agent is idle, an idle one its `SUMMARY` and how long it ran. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
 | folds runs past the first five away, and a click lists them all and folds them again | `MANY` | Seven runs (b running, c1 to c6 idle): five listed and `… 2 more (ctrl+alt+s or click to show all)`. A left click on that line lists all seven, each once, and `▴ show fewer (ctrl+alt+s or click)`; a click on a row folds them again. `Ctrl+Alt+S` (`C-M-s`) expands and folds the same way. `/tasks stop all` clears the widget. No leftover processes. |
 | offers the shortcut alone in regular mode, where the terminal owns the mouse | `MANY` with `tuiMode: "regular"` | Five listed and `… 2 more (ctrl+alt+s to show all)`, no click offered. `Ctrl+Alt+S` lists all seven with `▴ show fewer (ctrl+alt+s)` and folds them again. `/tasks stop all` clears the widget. No leftover processes. |
 | reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
@@ -106,6 +108,20 @@ Settings: `PI_CODE_IDLE_COMPACTION_MINUTES` of 3 or 6 seconds, `PI_CODE_IDLE_COM
 | does not compact when the context is below the minimum | `IDLE` with `PI_CODE_IDLE_COMPACTION_MIN_PERCENT=100` | No `compaction` entry and no notice after ten idle seconds. No leftover processes. |
 | does not compact when it is turned off | `IDLE` with `PI_CODE_IDLE_COMPACTION=off` | The same. No leftover processes. |
 | runs a prompt sent during the compaction once the compaction ends | `IDLE SLOWSUM` (the summary takes 8 s) | A prompt sent while `Compacting context...` shows is queued: its answer lands after the `compaction` entry, and both prompts are answered. No leftover processes. |
+
+### `round-time.test.ts` (real TUI via tmux)
+
+| Case | Script | Checks |
+|---|---|---|
+| shows a time each time the agent stops, without the wait for the subagent, and again after a resume | `ASK` | The agent stops three times: after starting the subagent, after answering its question, and with `REPORT`. Each stop has a line `Worked for …`, the last one below `REPORT`, and the session file holds one `round-time` entry per stop. The subagent sleeps a second before its question; that wait is between rounds, not in one. After `/quit` and `pi -c` the lines are on screen again. No leftover processes. |
+| counts above the editor while the agent works and stands still once it stops, below the todos and the subagents | `PANELS` | `⏱ Working …s` counts while the agent sits in a five-second command. After `PANELS UP` it reads `⏱ Worked for …s` and does not change while subagent b's running time counts on. Top to bottom: todo list, subagents widget, this line, the editor. No leftover processes. |
+
+### `plugin-mcp.test.ts` (headless)
+
+| Case | Script | Checks |
+|---|---|---|
+| connects the server of a plugin whose .mcp.json has no mcpServers wrapper | `MCPTOOL` | The plugin's manifest names `./.mcp.json`, which lists its server at the top level, as OpenViking's does. The model finds `mcp__plugin_kit_echo__echo` declared, and its call returns the server's answer. No leftover processes. |
+| says why a plugin's .mcp.json gave no servers | `MCPTOOL` | A file that is not JSON: the run still answers (`MCP MISSING`), and stderr names the plugin and the file. No leftover processes. |
 
 ### `context-dedup.test.ts` (headless, and the TUI through tmux)
 

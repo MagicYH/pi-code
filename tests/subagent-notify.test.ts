@@ -256,14 +256,15 @@ describe('work record and routing', () => {
       makeRun({ id: 'sa-done', state: 'idle', lastActiveAt: 30, log: [{ at: 0, kind: 'task', text: 'read' }, done('read 3 files')] }),
       makeRun({ id: 'sa-new', state: 'idle', lastActiveAt: 20, log: [] }),
       makeRun({ id: 'sa-q', state: 'queued', lastActiveAt: 0 }),
-      makeRun({ id: 'sa-run', state: 'running', lastActiveAt: 10, log: [{ at: 0, kind: 'task', text: 'old' }, done('ok'), { at: 2, kind: 'message', text: 'now the tests' }] }),
+      makeRun({ id: 'sa-run', state: 'running', lastActiveAt: 10, last: result(), segment: { startedAt: 5000 } as Run['segment'], log: [{ at: 0, kind: 'task', text: 'old' }, done('ok'), { at: 2, kind: 'message', text: 'now the tests' }] }),
       makeRun({ id: 'sa-x', state: 'crashed', lastActiveAt: 60 }),
     ]
-    expect(widgetLines(runs, 5)).toEqual([
+    // A running one is timed from when it was given that work, a result by how long it took.
+    expect(widgetLines(runs, 5, {}, 70_000)).toEqual([
       'subagents: 1 running · 1 queued · 3 idle · 1 needs input · $1.74',
-      '  ● sa-run (Explore) running — now the tests',
+      '  ● sa-run (Explore) running 1m05s — now the tests',
       '  ◌ sa-q (Explore) queued — find the auth code',
-      '  ? db (Explore) needs input — asks: which?',
+      '  ? db (Explore) needs input, ran 1m32s — asks: which?',
       '  ○ sa-done (Explore) idle — read 3 files',
       '  ○ sa-new (Explore) idle',
       '  … 2 more (/tasks)',

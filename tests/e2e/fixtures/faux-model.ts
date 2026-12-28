@@ -22,6 +22,10 @@
  *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
  *             (PLANNED). On the next prompt complete both and say whether the system
  *             prompt carried the todo reminder (FINISHED reminded=yes|no)
+ *   PANELS    start LONG subagent b, stay busy in a bash command for five seconds, add a
+ *             todo, then say PANELS UP (for the order of the widgets and the round time line)
+ *   MCPTOOL <name>  call that MCP tool, declared upfront, with the text "ping", then report
+ *             what it returned (MCP SAID <<...>>), or MCP MISSING when it is not declared
  *   CONTEXT   answer at once with how often each `MARK-<name>` token and each dedup
  *             pointer occur in the system prompt (CONTEXT a=1 b=3 pointers=2)
  *   SUBCTX    delegate `CONTEXT` to a subagent, which answers with the same counts for its
@@ -152,6 +156,8 @@ function orchestrator(context: Context) {
   if (first.includes('TRIO')) return trio(context)
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
+  if (first.includes('PANELS')) return panels(context)
+  if (first.includes('MCPTOOL')) return mcpTool(context, first)
   if (first.includes('TODO')) return todoScript(context)
   if (first.includes('CONTEXT')) return contextScript(context)
   if (first.includes('ATTACH')) return attachScript(context)
@@ -231,6 +237,21 @@ function todoScript(context: Context) {
   const finishing = done - TODO_STEPS.length
   if (finishing < TODO_FINISH.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_FINISH[finishing])])
   return fauxAssistantMessage(`FINISHED reminded=${yesNo(systemText(context).includes('The todo list has unfinished items'))}`)
+}
+
+/** PANELS: one tool call per request, so the todo list appears after the subagents. */
+function panels(context: Context) {
+  const steps = [fauxToolCall('subagent', { agent: 'general-purpose', task: 'LONG job', name: 'b' }), fauxToolCall('bash', { command: 'sleep 5' }), fauxToolCall('todo', { action: 'add', text: 'Ship it' })]
+  const step = steps[context.messages.filter((message) => message.role === 'toolResult').length]
+  return fauxAssistantMessage(step ? [step] : 'PANELS UP')
+}
+
+/** MCPTOOL: one call of the named tool. */
+function mcpTool(context: Context, prompt: string) {
+  const last = context.messages.at(-1)
+  if (last?.role === 'toolResult') return fauxAssistantMessage(`MCP SAID <<${textOf(last)}>>`)
+  const name = /MCPTOOL (\S+)/.exec(prompt)?.[1] ?? ''
+  return fauxAssistantMessage(toolNames(context).has(name) ? [fauxToolCall(name, { text: 'ping' })] : `MCP MISSING ${name}`)
 }
 
 /** How often each `MARK-<name>` token and each dedup pointer occurs in `text`. */

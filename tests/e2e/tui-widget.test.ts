@@ -8,13 +8,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { E2E_SUPPORTED, hasTmux, leftovers, SETTINGS, settle, startTui, widgetOnScreen, workspace } from './helpers.ts'
+import { E2E_SUPPORTED, hasTmux, leftovers, SETTINGS, settle, startTui, untimed, widgetOnScreen, workspace } from './helpers.ts'
 
 /** A left click on the screen cell (zero-based) as the terminal reports it (SGR mouse). */
 const click = (x: number, y: number): string => `\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`
 
-const MANY_FIRST = ['  ● b (general-purpose) running — LONG job']
-const MANY_ROW = /^ {2}○ c[1-6] \(general-purpose\) idle — did c[1-6] \[asked=yes\]$/
+const MANY_FIRST = [expect.stringMatching(/^ {2}● b \(general-purpose\) running \d+s — LONG job$/)]
+const MANY_ROW = /^ {2}○ c[1-6] \(general-purpose\) idle, ran \d+s — did c[1-6] \[asked=yes\]$/
 
 describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget in the real TUI', () => {
   it('lists each subagent with its work, active first, and clears once all are stopped', { timeout: 90_000 }, async () => {
@@ -25,14 +25,19 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('subagents widget in the real TUI'
       tmux('send-keys', 'WIDGET', 'Enter')
 
       // a finished with a SUMMARY line, b is still in its 47-second command.
-      const running = ['subagents: 1 running · 1 idle · $0.00', '  ● b (general-purpose) running — LONG job', '  ○ a (general-purpose) idle — did one [asked=yes]']
-      expect(await settle(shows(...running), 30_000), screen()).toBe(true)
-      expect(widgetOnScreen(screen())).toEqual(running)
+      const running = ['subagents: 1 running · 1 idle · $0.00', '  ● b (general-purpose) running <time> — LONG job', '  ○ a (general-purpose) idle, ran <time> — did one [asked=yes]']
+      const listed = (lines: string[]) => (): boolean => widgetOnScreen(untimed(screen())).join('\n') === lines.join('\n')
+      expect(await settle(listed(running), 30_000), screen()).toBe(true)
+
+      // The main agent has stopped and b sends nothing, yet its running time counts on.
+      const seconds = (): number => Number(/ b \(general-purpose\) running (\d+)s/.exec(screen())?.[1])
+      const from = seconds()
+      expect(await settle(() => seconds() >= from + 2, 10_000), screen()).toBe(true)
 
       // Stopped b drops below idle a: active first, then idle, then stopped.
       tmux('send-keys', '/tasks stop b', 'Enter')
-      const stopped = ['subagents: 1 idle · $0.00', '  ○ a (general-purpose) idle — did one [asked=yes]', '  ■ b (general-purpose) stopped — LONG job']
-      expect(await settle(shows(...stopped), 20_000), screen()).toBe(true)
+      const stopped = ['subagents: 1 idle · $0.00', '  ○ a (general-purpose) idle, ran <time> — did one [asked=yes]', '  ■ b (general-purpose) stopped — LONG job']
+      expect(await settle(listed(stopped), 20_000), screen()).toBe(true)
 
       // Nothing alive: the widget goes away.
       tmux('send-keys', '/tasks stop all', 'Enter')

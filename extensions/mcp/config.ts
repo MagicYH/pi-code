@@ -159,6 +159,9 @@ export function loadConfigFrom(files: string[]): Record<string, ServerConfig> {
   for (const file of files) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'))
+      // Claude refuses a project .mcp.json without the wrapper and says so; only a plugin's
+      // may leave it out. ~/.claude.json holds much else and often no servers.
+      if (path.basename(file) === '.mcp.json' && !isRecord(parsed?.mcpServers)) console.warn(`pi-code-mcp: ignoring ${file}: it has no "mcpServers" object`)
       Object.assign(servers, serverEntries(parsed?.mcpServers, file))
     } catch (error) {
       // A missing file is the normal case. A present file that does not parse is
@@ -210,7 +213,7 @@ export function disabledServerNames(home: string, cwd: string): Set<string> {
 
 /** The mcpServers one plugin declares, parsed WITHOUT substitution: an inline map on
  * the manifest, or the file it points to (default .mcp.json at the plugin root).
- * Malformed or missing JSON yields no entries. Substitution happens per field
+ * A file that cannot be used yields no entries and a warning. Substitution happens per field
  * afterwards, so a user_config value with JSON-breaking characters cannot corrupt
  * the parse and headersHelper can be shielded. */
 function rawPluginServerEntries(plugin: InstalledPlugin): Record<string, unknown> {
@@ -223,15 +226,25 @@ function rawPluginServerEntries(plugin: InstalledPlugin): Record<string, unknown
   const paths = Array.isArray(declared) ? declared.filter((entry): entry is string => typeof entry === 'string') : [typeof declared === 'string' ? declared : '.mcp.json']
   const servers: Record<string, unknown> = {}
   for (const entry of paths) {
+    const file = pluginComponentPath(plugin, entry)
+    if (file === undefined) continue
     try {
-      const file = pluginComponentPath(plugin, entry)
-      if (file === undefined) continue
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'))
-      Object.assign(servers, parsed.mcpServers ?? {})
-    } catch {
-      // Malformed or missing JSON contributes no entries.
+      Object.assign(servers, serverEntries(pluginFileServers(JSON.parse(fs.readFileSync(file, 'utf-8'))), file))
+    } catch (error) {
+      // Most plugins ship no servers and so no default file; one the manifest names should exist.
+      if (declared === undefined && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      console.warn(`pi-code-mcp: plugin ${plugin.name}: ignoring ${file}: ${errorMessage(error)}`)
     }
   }
+  return servers
+}
+
+/** The server map in a plugin's MCP file: its `mcpServers`, or the whole file when it has
+ * no such key. Claude takes both forms from a plugin, and with the key looks nowhere else
+ * (measured, Claude Code 2.1.358). */
+function pluginFileServers(parsed: unknown): Record<string, unknown> {
+  const servers = isRecord(parsed) && 'mcpServers' in parsed ? parsed.mcpServers : parsed
+  if (!isRecord(servers)) throw new Error('it holds no map of MCP servers')
   return servers
 }
 

@@ -278,9 +278,24 @@ export interface WidgetView {
   expandedMax?: number
 }
 
-/** The TUI widget: a header with counts, then up to `max` runs, active first. A running
- * or interrupted run shows the work it was last given, any other its latest result. */
-export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetView = {}): string[] {
+/** One run in the widget. A running or interrupted run shows the work it was last given,
+ * any other its latest result; a running one how long it has been at it, a finished one
+ * how long that result took. */
+function widgetRow(run: Run, now: number): string {
+  const state = visibleState(run.state)
+  const needsInput = state === 'idle' && run.last?.needsInput !== undefined
+  const work = latestEntry(run, (entry) => entry.kind !== 'result')
+  const showsWork = state === 'running' || state === 'queued' || state === 'interrupted'
+  const shown = showsWork ? work?.text : (latestResult(run)?.text ?? work?.text)
+  let time = ''
+  if (state === 'running' && run.segment) time = ` ${formatDuration(now - run.segment.startedAt)}`
+  else if (!showsWork && run.last) time = `, ran ${formatDuration(run.last.durationMs)}`
+  const text = `${run.name ?? run.id} (${run.agent}) ${needsInput ? 'needs input' : state}${time}${shown ? ` — ${shown}` : ''}`
+  return `  ${WIDGET_MARK[needsInput ? 'needs' : state]} ${oneLine(text, WIDGET_LINE_CHARS)}`
+}
+
+/** The TUI widget: a header with counts, then up to `max` runs, active first. */
+export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetView = {}, now = Date.now()): string[] {
   const needs = runs.filter((run) => visibleState(run.state) === 'idle' && run.last?.needsInput).length
   const cost = runs.reduce((sum, run) => sum + run.usage.cost, 0)
   // The header counts what is alive; stopped and failed runs only take a line if there is room.
@@ -288,14 +303,7 @@ export function widgetLines(runs: ReadonlyArray<Run>, max: number, view: WidgetV
   const header = [stateSummary(alive).replaceAll(', ', ' · '), ...(needs > 0 ? [`${needs} needs input`] : []), formatCost(cost)]
   const ordered = byActivity(runs)
   const expanded = view.expanded === true && ordered.length > max
-  const lines = ordered.slice(0, expanded ? Math.max(max, view.expandedMax ?? ordered.length) : max).map((run) => {
-    const state = visibleState(run.state)
-    const needsInput = state === 'idle' && run.last?.needsInput !== undefined
-    const work = latestEntry(run, (entry) => entry.kind !== 'result')
-    const shown = state === 'running' || state === 'queued' || state === 'interrupted' ? work?.text : (latestResult(run)?.text ?? work?.text)
-    const text = `${run.name ?? run.id} (${run.agent}) ${needsInput ? 'needs input' : state}${shown ? ` — ${shown}` : ''}`
-    return `  ${WIDGET_MARK[needsInput ? 'needs' : state]} ${oneLine(text, WIDGET_LINE_CHARS)}`
-  })
+  const lines = ordered.slice(0, expanded ? Math.max(max, view.expandedMax ?? ordered.length) : max).map((run) => widgetRow(run, now))
   const hidden = ordered.length - lines.length
   // How to toggle: the shortcut beside a click, where a click reaches the widget.
   const how = [view.shortcut, view.clickable ? 'click' : undefined].filter(Boolean).join(' or ')
