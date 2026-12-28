@@ -24,8 +24,11 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
+| [`mcp-startup.test.ts`](mcp-startup.test.ts) | `pi --mode rpc` as the parent, with an MCP server in the Claude config that brings no tools |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
+| [`prompt-preview.test.ts`](prompt-preview.test.ts) | Interactive pi in a tmux pane, with `UserPromptSubmit` hooks the test holds open and releases; reads the screen |
+| [`hook-paths.test.ts`](hook-paths.test.ts) | Headless runs (`pi -p`) with a `PreToolUse` hook that guards a folder |
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time above the editor, in the conversation and in the session file |
 | [`plugin-mcp.test.ts`](plugin-mcp.test.ts) | Headless runs with an installed Claude plugin that ships an MCP server |
@@ -58,11 +61,18 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | does not keep a headless run waiting for an interrupted subagent, or lose them to a rewound branch | `TRIO` | `pi -c -p` answers and exits. With the session's leaf moved back to its first message, as `/tree` does, all three are still listed. No leftover processes. |
 | shows the three subagents again without starting any, and /tasks send resumes one | `TRIO` (TUI) | After `/quit` and `pi -c` the widget shows the three with their states, and no child process exists. `/tasks send b` resumes it. `/tasks stop all` clears the widget. No leftover processes. |
 
+### `mcp-startup.test.ts` (RPC parent)
+
+| Case | Script | Checks |
+|---|---|---|
+| waits out a server that never answers, and then does the work | `PARALLEL` | The server never answers. Each child waits for it for `MCP_TIMEOUT` (30 s) before it takes its task; the parent does not call that a failed start, and reports both results. No leftover processes. |
+| does not wait for a server that exits at once | `PARALLEL` | Both results within 20 s. No leftover processes. |
+
 ### `questions.test.ts` (RPC parent)
 
 | Case | Script | Checks |
 |---|---|---|
-| holds questions while the orchestrator is busy, then sends the unanswered ones as one notice | `QUEUE` | a, b and c each ask a question while the parent sleeps in a bash call; the parent answers c unasked, then ends its turn with `BUSY DONE`. No question notice reaches the busy turn. Exactly one arrives after it, listing a and b (merged) and not c (answered). The notice tells the parent to name the asking subagent when it relays a question to the user. The parent answers both and reports all three results. No leftover processes. |
+| holds questions while the orchestrator is busy, then sends the unanswered ones as one notice | `QUEUE` | a, b and c each ask a question while the parent is busy with bash and `status` calls, until all three have asked; the parent answers c unasked, then ends its turn with `BUSY DONE`. No question notice reaches the busy turn. Exactly one arrives after it, listing a and b (merged) and not c (answered). The notice tells the parent to name the asking subagent when it relays a question to the user. The parent answers both and reports all three results. No leftover processes. |
 
 ### `tui-widget.test.ts` (real TUI via tmux)
 
@@ -72,6 +82,20 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | folds runs past the first five away, and a click lists them all and folds them again | `MANY` | Seven runs (b running, c1 to c6 idle): five listed and `… 2 more (ctrl+alt+s or click to show all)`. A left click on that line lists all seven, each once, and `▴ show fewer (ctrl+alt+s or click)`; a click on a row folds them again. `Ctrl+Alt+S` (`C-M-s`) expands and folds the same way. `/tasks stop all` clears the widget. No leftover processes. |
 | offers the shortcut alone in regular mode, where the terminal owns the mouse | `MANY` with `tuiMode: "regular"` | Five listed and `… 2 more (ctrl+alt+s to show all)`, no click offered. `Ctrl+Alt+S` lists all seven with `▴ show fewer (ctrl+alt+s)` and folds them again. `/tasks stop all` clears the widget. No leftover processes. |
 | reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+
+### `prompt-preview.test.ts` (real TUI via tmux)
+
+| Case | Script | Checks |
+|---|---|---|
+| shows a submitted prompt at once and names the hook it waits for | `PLAIN` | While the hook is held open the prompt is on screen, then `Waiting for hook:` names that hook and not the one that finished. Once released, the answer arrives, the line is gone, and the prompt is on screen exactly once. No leftover processes. |
+| takes a blocked prompt off the screen and says why | `PLAIN` | The prompt is on screen while the hook is held open; after it exits 2, its reason is shown, the prompt is gone and the model is not asked. No leftover processes. |
+
+### `hook-paths.test.ts` (headless)
+
+| Case | Script | Checks |
+|---|---|---|
+| blocks the read of a guarded folder whose name starts with @ | `SECRET` | The model reads `@secret/key.txt`; the hook is told that same path and blocks it, so the content never reaches the model. No leftover processes. |
+| lets that read through when another folder is guarded | `SECRET` | A guard on `secret/`, without the @, does not stop the read. No leftover processes. |
 
 ### `idle-compaction.test.ts` (real TUI via tmux)
 

@@ -607,7 +607,7 @@ export default function gitCheckpointExtension(pi: ExtensionAPI) {
   // tool has run the pre-edit content is gone.
   pi.on('tool_call', async (event, ctx) => {
     if (!EDIT_TOOLS.has(event.toolName)) return
-    const target = fileToolTarget(event)
+    const target = fileToolTarget(event, ctx.cwd)
     if (target === undefined) return
     const file = throughSymlinks(path.resolve(ctx.cwd, target))
     if (touched.has(file)) return

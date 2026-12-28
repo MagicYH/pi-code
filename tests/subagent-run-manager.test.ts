@@ -7,7 +7,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RpcChild } from '../extensions/subagent/rpc-child.ts'
 import { composePending, configFromEnv, DEFAULT_CONFIG, type ManagerConfig, type ManagerDeps, MESSAGE_PREFIX, type Notice, type PhaseEvent, RunManager, runManager, segmentOutcome } from '../extensions/subagent/run-manager.ts'
 import type { Run } from '../extensions/subagent/run-types.ts'
@@ -239,6 +239,22 @@ describe('RunManager transitions', () => {
     expect(silent.error).toContain('get_state')
     expect(rejected.error).toContain('prompt rejected')
     checkInvariants(manager)
+  })
+
+  it('S-1: waits for the first prompt as long as the child may wait for its MCP servers', async () => {
+    vi.stubEnv('MCP_TIMEOUT', '3000')
+    const { launch, segments } = setup({ timeouts: { ...DEFAULT_CONFIG.timeouts, prompt: 200 } })
+    launch('x', { env: { FAKE_PI_ACCEPT_DELAY: '1000' } })
+    await waitFor(() => segments().length === 1)
+    expect(segments()[0].result.outcome).toBe('completed')
+  })
+
+  it('S-2: a child that never takes the first prompt crashes the run after that wait', async () => {
+    vi.stubEnv('MCP_TIMEOUT', '300')
+    const { launch } = setup({ timeouts: { ...DEFAULT_CONFIG.timeouts, prompt: 200 } })
+    const run = launch('x', { env: { FAKE_PI_ACCEPT_DELAY: '5000' } })
+    await waitFor(() => run.state === 'crashed')
+    expect(run.error).toContain('prompt got no answer within 500 ms')
   })
 
   it('S-2: a spawn that fails synchronously crashes the run', async () => {

@@ -444,7 +444,7 @@ export default function commandsExtension(pi: ExtensionAPI) {
     // value as pi resolves it. The paired guard in
     // hooks/matcher.ts judges the same paths against the same rules, so it normalises
     // through the same helper rather than only aliasing the two keys.
-    const filePath = fileToolTarget(event) ?? ''
+    const filePath = fileToolTarget(event, ctx.cwd) ?? ''
     const anchors = { cwd: ctx.cwd, projectRoot: checkoutRoot(ctx.cwd), home: os.homedir() }
     if (filePath && matchesPathRules(filePath, rules, anchors)) return
     return {

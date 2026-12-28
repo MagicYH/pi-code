@@ -15,14 +15,18 @@ const parse = (version: string): number[] | undefined => {
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined
 }
 
-/** The warning for a pi older than PI_FLOOR, or undefined when it is not. pi reports
- * "0.0.0" when it cannot read its own package.json; that, like any version without a
- * leading x.y.z, is unknown rather than old, and stays silent. */
-export function floorNotice(version: string): string | undefined {
+/** Whether pi `version` comes before `than`. pi reports "0.0.0" when it cannot read its own
+ * package.json; that, like any version without a leading x.y.z, is unknown rather than old. */
+export function isOlderPi(version: string, than: string): boolean {
   const running = parse(version)
-  if (!running || running.every((part) => part === 0)) return undefined
-  const floor = parse(PI_FLOOR) as number[]
-  const index = running.findIndex((part, i) => part !== floor[i])
-  if (index === -1 || running[index] > floor[index]) return undefined
+  const other = parse(than)
+  if (!running || !other || running.every((part) => part === 0)) return false
+  const index = running.findIndex((part, i) => part !== other[i])
+  return index !== -1 && running[index] < other[index]
+}
+
+/** The warning for a pi older than PI_FLOOR, or undefined when it is not. */
+export function floorNotice(version: string): string | undefined {
+  if (!isOlderPi(version, PI_FLOOR)) return undefined
   return `pi-code requires pi >= ${PI_FLOOR}; this is pi ${version}. agent_settled never fires on it, so command tool restrictions, ultrathink escalation and the ready notification are never lifted or sent`
 }

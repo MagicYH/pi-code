@@ -1,7 +1,8 @@
+import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { claudeToolInput, claudeToolName, claudeToolResponse, piToolInput, piToolOutput } from '../extensions/hooks/claude-tools.ts'
 import { normalizeToolName } from '../extensions/internal/command-file.ts'
@@ -141,29 +142,52 @@ describe('todo tool aliases', () => {
   })
 })
 
-// The oracle is pi itself: every file tool resolves its path through resolveToCwd before
-// opening it (pi dist/core/tools/path-utils), so a hook judging any other spelling judges
-// a different file than the one pi touches.
+// The oracle is pi itself: every file tool resolves its path before opening it (pi
+// dist/core/tools/path-utils), so a hook judging any other spelling judges a different file
+// than the one pi touches. read, edit, grep and find look for an existing file under
+// several spellings; write creates what it is given.
 describe('hook file paths name the file pi opens', () => {
-  const cwd = '/proj'
+  const PI_PATHS = '../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js'
+  let cwd: string
+  beforeAll(() => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-paths-'))
+    fs.mkdirSync(path.join(cwd, '@types'))
+    fs.mkdirSync(path.join(cwd, 'types'))
+    for (const name of ['@types/a.ts', 'types/a.ts', 'plain space.md', 'both ways.md', 'both\u3000ways.md', 'Shot 1.00\u202FPM.png', 'it\u2019s.md', 'cafe\u0301.md']) fs.writeFileSync(path.join(cwd, name), '')
+  })
+  afterAll(() => fs.rmSync(cwd, { recursive: true, force: true }))
   // A file URL must name an absolute path of the platform: file:///etc/hosts has no drive
   // letter on Windows, and pi's own resolver rejects it there.
   const fileUrl = pathToFileURL(path.resolve('/etc/hosts')).href
-  const spellings = ['@~/.ssh/id_rsa', '@/etc/hosts', fileUrl, 'notes draft.md', '~/x', 'src/a.ts', '/abs/b.ts']
+  // With its drive on Windows: pi puts a rooted path without one on the drive of the
+  // process, pi-code on the drive of cwd, and the temporary cwd here may be on another.
+  const absolute = path.resolve('/abs/b.ts')
+  const spellings = ['@types/a.ts', '@~/.ssh/id_rsa', '@/etc/hosts', fileUrl, '~/x', 'src/a.ts', absolute, 'plain\u00A0space.md', 'both\u3000ways.md', 'absent\u3000name.md', 'Shot 1.00 PM.png', "it's.md", 'caf\u00E9.md']
 
   it.each(spellings)('read %s', async (spelling) => {
-    const { resolveToCwd } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js')
-    expect(claudeToolInput('read', { path: spelling }, cwd)?.file_path).toBe(resolveToCwd(spelling, cwd))
+    const { resolveReadPath } = await import(PI_PATHS)
+    expect(claudeToolInput('read', { path: spelling }, cwd)?.file_path).toBe(resolveReadPath(spelling, cwd))
   })
 
-  it.each(['write', 'edit', 'grep', 'find'])('%s uses the same resolution', async (tool) => {
-    const { resolveToCwd } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js')
-    const input = claudeToolInput(tool, { path: '@~/.ssh/id_rsa', pattern: 'x', content: '', edits: [] }, cwd)
-    expect(input?.file_path ?? input?.path).toBe(resolveToCwd('@~/.ssh/id_rsa', cwd))
+  it('reads a file:// URL whose name is spelled differently', async () => {
+    const { resolveReadPath } = await import(PI_PATHS)
+    const url = pathToFileURL(path.join(cwd, 'plain\u00A0space.md')).href
+    expect(claudeToolInput('read', { path: url }, cwd)?.file_path).toBe(resolveReadPath(url, cwd))
+  })
+
+  it.each(['edit', 'grep', 'find'])('%s uses the same resolution', async (tool) => {
+    const { resolveReadPath } = await import(PI_PATHS)
+    const input = claudeToolInput(tool, { path: 'plain\u00A0space.md', pattern: 'x', edits: [] }, cwd)
+    expect(input?.file_path ?? input?.path).toBe(resolveReadPath('plain\u00A0space.md', cwd))
+  })
+
+  it.each(spellings)('write %s', async (spelling) => {
+    const { resolveToCwd } = await import(PI_PATHS)
+    expect(claudeToolInput('write', { path: spelling, content: '' }, cwd)?.file_path).toBe(resolveToCwd(spelling, cwd))
   })
 
   it('reports the written file the same way in the response', async () => {
-    const { resolveToCwd } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js')
+    const { resolveToCwd } = await import(PI_PATHS)
     expect(claudeToolResponse('write', { path: fileUrl }, '', false, cwd)?.filePath).toBe(resolveToCwd(fileUrl, cwd))
   })
 })

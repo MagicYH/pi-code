@@ -122,7 +122,8 @@ const LISTED = /RESULT ID/
 const BEFORE = { a: 'idle completed', b: 'running -', c: 'idle needs-input' }
 const AFTER = { a: 'idle completed', b: 'interrupted -', c: 'idle needs-input' }
 
-/** TRIO started and at rest: a idle, b in its command, c asking. Returns the ids by name. */
+/** TRIO started and at rest: a idle and its result delivered, b in its command, c asking.
+ * Returns the ids by name. */
 async function startTrio(pi: Pi): Promise<Record<string, string>> {
   await pi.ask('TRIO', /RESULT Started/)
   let list = { rows: {}, ids: {} } as ReturnType<typeof parseList>
@@ -131,6 +132,7 @@ async function startTrio(pi: Pi): Promise<Record<string, string>> {
     list = parseList(await pi.ask('LIST', LISTED))
   }
   expect(list.rows).toEqual(BEFORE)
+  await pi.hears(/GOT <<.*final: done one/)
   return list.ids
 }
 

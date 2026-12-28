@@ -42,6 +42,7 @@ import { cliSettings } from '../internal/cli-settings.ts'
 import { hasHumanUI } from '../internal/human-ui.ts'
 import { MCP_TOOLS_CHANNEL, type McpToolAlias } from '../internal/mcp-alias.ts'
 import { setMcpToolCaller } from '../internal/mcp-call.ts'
+import { connectTimeoutMs } from '../internal/mcp-timeout.ts'
 import { capForContext } from '../internal/output-guard.ts'
 import { installedPlugins } from '../internal/plugins.ts'
 import { isProjectApproved, isProjectApprovedSilently } from '../internal/project-approval.ts'
@@ -52,7 +53,7 @@ import { collectServerResourceEntries, listAllPrompts, listAllTools, type McpToo
 import { formatPromptCommandName, formatToolName, type McpContentBlock, type McpPromptInfo, mapContent, mapPromptArguments, normalizeSchema, promptMessageContent } from './mapping.ts'
 import { type NativeServer, nativeMode, nativeToolAliases, nativeToolPrefixes, piMcpRunning, toNativeServer } from './native.ts'
 import { applyServerPolicy, loadManagedMcpServers, type McpPolicy, mcpAllowDeny, projectServerPolicy, splitByPolicy } from './policy.ts'
-import { type AuthUi, callRequestOptions, callTimeoutMs, connect, connectTimeoutMs, connectWithRetries, isConnectionLost, isUnauthorized, mcpConnectTimeoutMs, type ServerCallTuning, type SessionDirs, serverCallTuning, withTimeout } from './transport.ts'
+import { type AuthUi, callRequestOptions, callTimeoutMs, connect, connectWithRetries, isConnectionLost, isUnauthorized, mcpConnectTimeoutMs, type ServerCallTuning, type SessionDirs, serverCallTuning, withTimeout } from './transport.ts'
 
 export { managedMcpPath, managedSettingsPath, setManagedSettingsPath } from '../internal/managed-settings.ts'
 // Re-exports for consumers: the module split keeps the extension's public surface
@@ -107,6 +108,9 @@ export default function mcpExtension(pi: ExtensionAPI) {
   // Whether pi's /mcp is running this session, and the names handed to pi.registerMcpServer.
   let nativeActive = false
   const nativeRegistered = new Set<string>()
+  // Those whose tools pi declares to the model at once (alwaysLoad): pi never reports them
+  // as pending, so nothing says that such a server failed.
+  const nativeDirect = new Set<string>()
   let waitedForNative = false
   // Names with a connect in flight. A name enters `clients` only once its connect
   // resolves, and shutdown clears that map without awaiting anything in flight, so
@@ -516,6 +520,7 @@ export default function mcpExtension(pi: ExtensionAPI) {
       try {
         pi.registerMcpServer(native.name, native.config)
         nativeRegistered.add(native.name)
+        if (native.config.exposure === 'direct') nativeDirect.add(native.name)
       } catch (error) {
         console.warn(`pi-code-mcp: pi did not accept server ${name} (${errorMessage(error)}); connecting it directly`)
         own[name] = config
@@ -836,6 +841,7 @@ export default function mcpExtension(pi: ExtensionAPI) {
       }
     }
     nativeRegistered.clear()
+    nativeDirect.clear()
   })
 
   /** Whether pi has registered a tool for this server, in either spelling pi uses. */
@@ -844,16 +850,28 @@ export default function mcpExtension(pi: ExtensionAPI) {
     return pi.getAllTools().some((tool) => prefixes.some((prefix) => tool.name.startsWith(prefix)))
   }
 
-  /** Resolves once every server handed to pi has a tool registered, or at the deadline. */
+  /** Whether pi is done connecting this server: it failed, needs a sign-in, or has no tools.
+   * pi says which servers are still connecting since 1.11; before, this is never known. */
+  function nativeConnectEnded(name: string): boolean {
+    const pending = (pi as { getPendingNamespaces?: () => Array<{ namespace: { name: string } }> }).getPendingNamespaces?.()
+    if (!pending || nativeDirect.has(name)) return false
+    const prefixes = nativeToolPrefixes(name)
+    return !pending.some(({ namespace }) => prefixes.includes(`${namespace.name}__`))
+  }
+
+  /** Resolves once every server handed to pi has a tool registered or will not get one, or at
+   * the deadline. */
   function waitForNativeTools(deadline: number): Promise<void> {
-    const settled = (): boolean => Date.now() >= deadline || [...nativeRegistered].every(hasNativeTools)
+    const waiting = (): string[] => [...nativeRegistered].filter((name) => !hasNativeTools(name))
     return new Promise((resolve) => {
-      if (settled()) {
+      if (waiting().length === 0) {
         resolve()
         return
       }
+      // pi starts connecting a server just after it is registered, so whether the connect has
+      // ended is first asked one interval later.
       const timer = setInterval(() => {
-        if (!settled()) return
+        if (Date.now() < deadline && !waiting().every(nativeConnectEnded)) return
         clearInterval(timer)
         resolve()
       }, 100)
