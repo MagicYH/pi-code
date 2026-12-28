@@ -3,7 +3,7 @@
  * workspace whose pi config loads pi-code from this checkout plus the scripted faux model,
  * an environment with no real provider credentials, and a check for leftover processes.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -54,6 +54,46 @@ export function piEnv(ws: Workspace, extra: Record<string, string> = {}): Record
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) if (value !== undefined && !PROVIDER_ENV.test(name) && name !== 'PI_CODE_SUBAGENT') env[name] = value
   return { ...env, HOME: path.join(ws.root, 'home'), PI_CODING_AGENT_DIR: ws.agentDir, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', ...extra }
+}
+
+const RUN_TIMEOUT_MS = 60_000
+
+export interface Run {
+  code: number | null
+  /** The last assistant text. */
+  report: string
+  stderr: string
+}
+
+/** `pi --mode json -p <prompt>` in `cwd`, returning the model's last answer. */
+export function runPi(ws: Workspace, cwd: string, prompt: string, options: { env?: Record<string, string>; args?: string[] } = {}): Promise<Run> {
+  const child = spawn(process.execPath, [PI_CLI, '--mode', 'json', '--model', 'faux/faux-1', ...(options.args ?? []), '-p', prompt], { cwd, env: piEnv(ws, options.env), stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk
+  })
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk
+  })
+  const timer = setTimeout(() => child.kill('SIGKILL'), RUN_TIMEOUT_MS)
+  return new Promise((resolve) => {
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      let report = ''
+      for (const line of stdout.split('\n')) {
+        try {
+          const event = JSON.parse(line)
+          if (event.type !== 'message_end' || event.message?.role !== 'assistant') continue
+          const parts: Array<{ type?: string; text?: string }> = Array.isArray(event.message.content) ? event.message.content : []
+          report = parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('') || report
+        } catch {
+          // not an event line
+        }
+      }
+      resolve({ code, report, stderr })
+    })
+  })
 }
 
 /** Processes left behind: their command line mentions this workspace, or they run inside it. */

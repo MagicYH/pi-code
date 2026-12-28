@@ -347,6 +347,21 @@ describe('mcp adapter helpers', () => {
     expect(warn.mock.calls.map((call) => String(call[0])).join('\n')).toMatch(/"\/\/".*\n.*"old".*\n.*"list"/)
   })
 
+  it('refuses a project .mcp.json without the mcpServers wrapper, and says so', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-test-'))
+    const bare = join(dir, '.mcp.json')
+    const claude = join(dir, '.claude.json')
+    writeFileSync(bare, JSON.stringify({ db: { command: 'server' } }))
+    writeFileSync(claude, JSON.stringify({ numStartups: 3 }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(loadConfigFrom([bare, claude])).toEqual({})
+      expect(warn.mock.calls).toEqual([[`pi-code-mcp: ignoring ${bare}: it has no "mcpServers" object`]])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('separates always-loaded user config from trust-gated project config', () => {
     expect(userConfigPaths('/home')).toEqual([join('/home', '.claude.json'), join(process.env.PI_CODING_AGENT_DIR as string, 'mcp.json')])
     expect(projectConfigPaths('/proj')).toEqual([join('/proj', '.mcp.json'), join('/proj', '.pi', 'mcp.json')])
@@ -677,6 +692,55 @@ describe('plugin server substitution safety', () => {
     const servers = loadPluginServers([base as never], '/work/repo')
     expect((servers['plugin:toolbox:alpha'] as { command: string }).command).toBe('a-srv')
     expect((servers['plugin:toolbox:beta'] as { command: string }).command).toBe('b-srv')
+  })
+
+  describe('a plugin MCP file', () => {
+    /** The server names a plugin with this manifest field and .mcp.json text gets, and the warnings. */
+    const load = async (declared: unknown, text?: string) => {
+      const { loadPluginServers } = await import('../extensions/mcp/index.ts')
+      const base = { ...plugin(), manifest: declared === undefined ? {} : { mcpServers: declared } }
+      if (text !== undefined) writeFileSync(join(base.root, '.mcp.json'), text)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const servers = loadPluginServers([base as never], '/work/repo')
+        return { servers, names: Object.keys(servers), warnings: warn.mock.calls.map((call) => String(call[0])) }
+      } finally {
+        warn.mockRestore()
+      }
+    }
+
+    it.each([undefined, './.mcp.json'])('may list its servers without the mcpServers wrapper (manifest: %s)', async (declared) => {
+      // As OpenViking's plugin ships it.
+      const { servers, names, warnings } = await load(declared, JSON.stringify({ openviking: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/proxy.mjs'] } }))
+      expect(names).toEqual(['plugin:toolbox:openviking'])
+      expect((servers['plugin:toolbox:openviking'] as { args: string[] }).args[0]).toMatch(/mcp-plugin-.*\/proxy\.mjs$/)
+      expect(warnings).toEqual([])
+    })
+
+    it('is read only under mcpServers when it has that key', async () => {
+      expect(await load(undefined, JSON.stringify({ mcpServers: {}, db: { command: 'srv' } }))).toMatchObject({ names: [], warnings: [] })
+    })
+
+    it('keeps the good servers beside an entry that is none, naming it', async () => {
+      const { names, warnings } = await load(undefined, JSON.stringify({ $schema: 'https://example.com', db: { command: 'srv' } }))
+      expect(names).toEqual(['plugin:toolbox:db'])
+      expect(warnings).toEqual([expect.stringContaining('"$schema"')])
+    })
+
+    it.each([
+      ['is not JSON', undefined, '{ "db": }'],
+      ['holds a list', undefined, '[]'],
+      ['has an mcpServers that is no object', undefined, '{ "mcpServers": "db" }'],
+      ['is named by the manifest but missing', './.mcp.json', undefined],
+    ])('is reported when it %s', async (_name, declared, text) => {
+      const { names, warnings } = await load(declared, text)
+      expect(names).toEqual([])
+      expect(warnings).toEqual([expect.stringMatching(/^pi-code-mcp: plugin toolbox: ignoring .*\.mcp\.json: /)])
+    })
+
+    it('may be absent without a word when the manifest names none', async () => {
+      expect(await load(undefined)).toMatchObject({ names: [], warnings: [] })
+    })
   })
 })
 
