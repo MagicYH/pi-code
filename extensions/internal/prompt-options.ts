@@ -5,6 +5,8 @@
  * reaches the model. An option edit is re-rendered with everything after it.
  */
 
+import { isForkChild } from './fork-child.ts'
+
 interface PromptOptions {
   customPrompt?: string
   sections?: Record<string, string>
@@ -20,6 +22,8 @@ interface PromptEvent {
  * without sections, or after an earlier handler forced a prompt, the edit is undone (an older
  * pi reuses the options object next turn) and the caller returns a systemPrompt instead. */
 function editOptions(event: PromptEvent, edit: (options: PromptOptions & { sections: Record<string, string> }) => () => void): boolean {
+  // A fork's prompt is the main agent's, which holds this already (subagent/fork-child.ts).
+  if (isForkChild()) return true
   const options = event.systemPromptOptions
   if (options?.sections === undefined) return false
   const before = event.systemPrompt

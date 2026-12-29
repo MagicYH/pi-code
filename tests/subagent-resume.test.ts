@@ -414,6 +414,83 @@ async function startTwo(over: Record<string, unknown> = {}): Promise<Session> {
   return session
 }
 
+describe('a fork', () => {
+  const forkAgent = agentConfig({ name: 'fork', source: 'builtin', filePath: '/builtin/fork.md' })
+  const branch = [
+    { type: 'message', id: 'm1', parentId: null, message: { role: 'user', content: 'remember plum' } },
+    { type: 'message', id: 'm2', parentId: 'm1', message: { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'subagent', arguments: {} }] } },
+  ]
+  const forkable = { sessionManager: { getSessionId: () => 'parent-1', getSessionFile: () => path.join(sessionDir, 'parent-1.jsonl'), getSessionDir: () => sessionDir, getHeader: () => ({ type: 'session', version: 3 }), getBranch: () => branch, getEntries: () => [] as unknown[] } }
+  const linesOf = (file: string): string[] => fs.readFileSync(file, 'utf8').trim().split('\n')
+
+  async function startFork(task = 'do it'): Promise<Session> {
+    discoverAgentsMock.mockReturnValue({ agents: [agentConfig(), forkAgent], projectAgentsDir: null })
+    const entries: unknown[] = []
+    forkable.sessionManager.getEntries = () => entries
+    const session = new Session(entries, 'parent-1', forkable)
+    await session.emit('session_start', { reason: 'startup' })
+    expect(await session.call('subagent', { agent: 'fork', task, name: 'f' })).toContain('Started subagent')
+    return session
+  }
+
+  it('opens a copy of the conversation with nothing of its own configured', async () => {
+    const session = await startFork()
+    await waitFor(() => session.run('f').state === 'idle')
+    const run = session.run('f')
+    const file = run.session.file as string
+    expect(path.dirname(file)).toBe(path.join(sessionDir, SUBAGENTS_DIR, 'parent-1'))
+    expect(spawned[0].args.slice(-2)).toEqual(['--session', file])
+    for (const flag of ['--model', '--tools', '--exclude-tools', '--append-system-prompt', '--thinking']) expect(spawned[0].args).not.toContain(flag)
+    expect(spawned[0].env).toMatchObject({ PI_CODE_SUBAGENT_FORK: '1' })
+    expect(run.last?.text).toContain('You are now a fork')
+    expect(run.last?.text).toContain('do it')
+    expect(statusDetailText(run, Date.now())).toContain(`Forked from: session parent-1 at entry m2 (${path.join(sessionDir, 'parent-1.jsonl')})`)
+    // The parent's own file was never created, let alone written to.
+    expect(fs.existsSync(path.join(sessionDir, 'parent-1.jsonl'))).toBe(false)
+  })
+
+  it('comes back after a restart and is told its task only if it never got it', async () => {
+    const before = await startFork('the task')
+    await waitFor(() => before.run('f').state === 'idle')
+    const file = before.run('f').session.file as string
+    const again = await restart(before, forkable)
+    expect(again.states()).toEqual({ f: 'parked' })
+    // A user's agent that took the name does not take over the run.
+    discoverAgentsMock.mockReturnValue({ agents: [agentConfig({ name: 'fork' })], projectAgentsDir: null })
+    await again.tell('f', 'go on')
+    await waitFor(() => again.run('f').state === 'idle')
+    expect(again.run('f').last?.text).toContain('go on')
+    expect(again.run('f').last?.text).not.toContain('the task')
+    expect(spawned[1].env).toMatchObject({ PI_CODE_SUBAGENT_FORK: '1' })
+
+    // As if pi had been killed between the copy and the first prompt.
+    const lines = linesOf(file)
+    fs.writeFileSync(file, `${lines.slice(0, lines.findIndex((line) => line.includes('subagent-fork')) + 1).join('\n')}\n`)
+    const third = await restart(again, forkable)
+    await third.tell('f', 'hello')
+    await waitFor(() => third.run('f').state === 'idle')
+    expect(third.run('f').last?.text).toMatch(/You are now a fork[\s\S]*the task[\s\S]*hello/)
+  })
+
+  it('is not started afresh without its copy', async () => {
+    const before = await startFork()
+    await waitFor(() => before.run('f').state === 'idle')
+    fs.rmSync(before.run('f').session.file as string)
+    expect((await restart(before, forkable)).states()).toEqual({ f: 'crashed' })
+  })
+
+  it('works in the main directory only, and needs a conversation', async () => {
+    discoverAgentsMock.mockReturnValue({ agents: [forkAgent], projectAgentsDir: null })
+    const session = new Session([], 'parent-1', forkable)
+    await session.emit('session_start', { reason: 'startup' })
+    const refusal = async (params: Record<string, unknown>): Promise<string> => session.call('subagent', { agent: 'fork', task: 't', ...params }).catch((error: Error) => error.message)
+    expect(await refusal({ cwd: tmp })).toContain("A fork works in this session's directory")
+    session.ctx = { ...session.ctx, sessionManager: { ...forkable.sessionManager, getBranch: () => [] } }
+    expect(await refusal({})).toContain('no conversation to fork')
+    expect(spawned).toHaveLength(0)
+  })
+})
+
 describe('leaving a session and coming back', () => {
   it('lists its subagents as they were without starting any, then resumes them', async () => {
     const before = await startTwo()

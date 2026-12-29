@@ -832,6 +832,20 @@ describe('goal persistence', () => {
     }
   })
 
+  it('leaves the goal to the main agent in a fork', async () => {
+    vi.stubEnv('PI_CODE_SUBAGENT', '1')
+    vi.stubEnv('PI_CODE_SUBAGENT_FORK', '1')
+    try {
+      const t = setup({ branch: [goalEntry('active', 'lint is clean')] })
+      await t.sessionStart('resume')
+      expect(t.notes).toEqual([])
+      await t.agentEnd()
+      expect(t.sent).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('ignores a malformed goal entry', async () => {
     const t = setup({ branch: [{ type: 'custom', id: 'g', parentId: null, timestamp: '', customType: 'goal', data: { state: 'active' } }] })
     await t.sessionStart('resume')

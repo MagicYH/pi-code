@@ -38,12 +38,20 @@
  *             `SEE` answers with what the system prompt says of restored subagents
  *             (SEES restored=yes interrupted=b idle=a asking=c). Notices are answered with
  *             the finals they carry (GOT <<...>>)
+ *   FORKS     remember the prompt (NOTED). On a prompt with `GO` add a todo and start fork f in
+ *             the same turn; answer its notice with its final (REPORT <<...>>). `PAIR` starts two
+ *             forks in one call. A later
+ *             `TELL <to> <message>` sends a message
  *   IDLE      answer `IDLE READY <n>` (n counts the IDLE prompts so far) with a few thousand
  *             characters of filler, so the context has something to compact
  *
  * pi's compaction summary request (its summarization system prompt) is answered with
  * `IDLE SUMMARY`; when the conversation holds `SLOWSUM` the answer takes eight seconds,
  * so a test can act while the compaction runs.
+ *
+ * A fork tries to start a subagent of its own, then reports the first prompt of the
+ * conversation it was copied from, whether the attempt was refused, and whether it sees the
+ * todo the main agent added.
  *
  * A subagent told RECALL answers with the first task in its history and whether it was told
  * it had been interrupted.
@@ -100,6 +108,12 @@ const currentSection = (context: Context, name: string): string => {
 function child(context: Context) {
   const last = context.messages.at(-1)
   const text = textOf(last)
+  if (text.includes('You are now a fork')) return fauxAssistantMessage([fauxToolCall('subagent', { agent: 'general-purpose', task: 'QUICK nested' })])
+  if (last?.role === 'toolResult' && context.messages.some((message) => textOf(message).includes('You are now a fork'))) {
+    const history = textOf(context.messages.find((message) => message.role === 'user'))
+    const todo = context.messages.some((message) => message.role === 'toolResult' && message.toolName === 'todo')
+    return fauxAssistantMessage(`final: forked from [${history}] nested=${text.startsWith('Not available: you are a fork') ? 'refused' : 'allowed'} todo=${yesNo(todo)}\nSUMMARY: forked`)
+  }
   if (last?.role === 'toolResult') return fauxAssistantMessage('Need a decision.\nNEEDS_INPUT: which color?')
   if (text.includes('RECALL')) {
     const task = textOf(context.messages.find((message) => message.role === 'user')).replace(/\s+/g, ' ')
@@ -153,6 +167,7 @@ function orchestrator(context: Context) {
   const last = messages.at(-1)
   const text = textOf(last)
 
+  if (first.includes('FORKS')) return forks(context)
   if (first.includes('TRIO')) return trio(context)
   if (first.includes('ROUTE')) return route(context)
   if (first.includes('QUEUE')) return queue(context)
@@ -168,6 +183,18 @@ function orchestrator(context: Context) {
   if (text.includes('<subagent-notification>')) return onNotice(messages, first, text)
   const call = FIRST_CALL.find(([keyword]) => first.includes(keyword))?.[1] ?? { agent: 'general-purpose', task: 'WORK please', name: 'w1' }
   return fauxAssistantMessage([fauxToolCall('subagent', call)])
+}
+
+/** FORKS: something to remember first, then a fork, started after a todo in the same turn. */
+function forks(context: Context) {
+  const last = context.messages.at(-1)
+  const text = textOf(last)
+  if (last?.role === 'toolResult') return fauxAssistantMessage(last.toolName === 'todo' ? [fauxToolCall('subagent', { agent: 'fork', task: 'FORKTASK', name: 'f' })] : `RESULT ${text}`)
+  if (text.includes('<subagent-notification>')) return fauxAssistantMessage(`REPORT <<${(text.match(/final: [^\n]*/g) ?? []).join(' | ')}>>`)
+  const tell = /TELL (\S+) (.*)/.exec(text)
+  if (tell) return fauxAssistantMessage([fauxToolCall('subagent_message', { to: tell[1], message: tell[2] })])
+  if (text.includes('PAIR')) return fauxAssistantMessage([fauxToolCall('subagent', { tasks: ['one', 'two'].map((name) => ({ agent: 'fork', task: `FORKTASK ${name}`, name })) })])
+  return fauxAssistantMessage(text.includes('GO') ? [fauxToolCall('todo', { action: 'add', text: 'Main work' })] : 'NOTED')
 }
 
 /** TRIO: three subagents in three states, then whatever the last prompt asks. A notice can

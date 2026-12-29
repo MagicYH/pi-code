@@ -91,6 +91,14 @@ export interface WorkEntry {
   outcome?: SegmentOutcome | 'needs-input'
 }
 
+/** What a fork's session was copied from; its session file names the same (fork.ts). */
+export interface RunFork {
+  /** The entry of the owner's session the copy ends at. */
+  parentEntryId: string
+  /** The owner's session file; absent for a --no-session owner. */
+  parentSession?: string
+}
+
 export interface Run {
   id: string
   name?: string
@@ -118,7 +126,9 @@ export interface Run {
   worktreeRecreated?: boolean
   /** Messages taken for a prompt that has not been accepted yet. */
   handshaking?: number
-  /** `file` is filled in by the first handshake. */
+  /** Set for a fork: it started from a copy of its owner's conversation. */
+  fork?: RunFork
+  /** `file` is filled in by the first handshake, or at launch for a fork. */
   session: { id: string; dir: string; file?: string }
   child?: RpcChild
   /** +1 per child process; callbacks from an older child are dropped. */

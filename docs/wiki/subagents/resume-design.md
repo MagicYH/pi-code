@@ -12,6 +12,8 @@ Status: implemented in [`extensions/subagent/`](../../../extensions/subagent). I
 2. **They can be used again.** A message to any of them continues it with its full history.
 3. **Both hold when pi was killed** (SIGKILL). Only the usage figures of the turn in progress are lost.
 
+A [fork](fork-design.md) is restored the same way, with the differences in its §5.
+
 Not goals: keeping child processes running after pi exits; restarting them on resume (§4.2); subagents in a session made with `/fork`, which would share session files with the original; parents run with `--no-session`, which cannot be resumed; showing live what another pi process is doing (§6).
 
 ## 2. What was measured first

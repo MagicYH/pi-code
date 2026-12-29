@@ -3,11 +3,12 @@
  * workspace whose pi config loads pi-code from this checkout plus the scripted faux model,
  * an environment with no real provider credentials, and a check for leftover processes.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { expect } from 'vitest'
 
 export const REPO = fileURLToPath(new URL('../..', import.meta.url))
 export const PI_CLI = path.join(REPO, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js')
@@ -160,4 +161,100 @@ export function widgetOnScreen(screen: string): string[] {
   const pad = lines[header].indexOf('subagents: ')
   const end = lines.findIndex((line, index) => index > header && !line.startsWith(`${' '.repeat(pad)}  `))
   return lines.slice(header, end).map((line) => line.slice(pad).trimEnd())
+}
+
+export interface Message {
+  role: string
+  content?: unknown
+}
+
+export const textOf = (message: Message): string => {
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content
+    .filter((part) => part?.type === 'text')
+    .map((part) => part.text as string)
+    .join('\n')
+}
+
+/** An orchestrating pi in rpc mode. */
+export class Pi {
+  readonly proc: ChildProcess
+  readonly said: string[] = []
+  /** What commands such as /tasks told the user. */
+  readonly notified: string[] = []
+  readonly exited: Promise<number | null>
+  private output = ''
+  private readonly replies = new Map<string, (data: unknown) => void>()
+  private nextId = 0
+
+  constructor(ws: Workspace, ...args: string[]) {
+    this.proc = spawn(process.execPath, [PI_CLI, '--mode', 'rpc', ...(args.includes('--model') ? [] : ['--model', 'faux/faux-1']), ...args], { cwd: ws.project, env: piEnv(ws), stdio: ['pipe', 'pipe', 'pipe'] })
+    let buffer = ''
+    this.proc.stdout?.on('data', (chunk) => {
+      buffer += chunk
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) this.onLine(line)
+    })
+    this.proc.stderr?.on('data', (chunk) => {
+      this.output += chunk
+    })
+    this.exited = new Promise((resolve) => this.proc.on('close', resolve))
+  }
+
+  private onLine(line: string): void {
+    this.output = (this.output + line.slice(0, 300)).slice(-3000)
+    let event: { type?: string; id?: string; data?: unknown; method?: string; message?: unknown }
+    try {
+      event = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (event.type === 'response' && event.id) this.replies.get(event.id)?.(event.data)
+    if (event.type === 'extension_ui_request' && event.method === 'notify') this.notified.push(String(event.message))
+    const message = event.message as Message | undefined
+    if (event.type === 'message_end' && message?.role === 'assistant') this.said.push(textOf(message))
+  }
+
+  call<T>(command: Record<string, unknown>): Promise<T> {
+    const id = `c${this.nextId++}`
+    return new Promise((resolve) => {
+      this.replies.set(id, (data) => resolve(data as T))
+      this.proc.stdin?.write(`${JSON.stringify({ ...command, id })}\n`)
+    })
+  }
+
+  /** Prompt, then wait for an answer the pattern matches. */
+  async ask(message: string, answer: RegExp): Promise<string> {
+    const from = this.said.length
+    await this.call({ type: 'prompt', message, streamingBehavior: 'followUp' })
+    return this.hears(answer, from)
+  }
+
+  async hears(answer: RegExp, from = 0): Promise<string> {
+    const found = (): string | undefined => this.said.slice(from).find((text) => answer.test(text))
+    expect(await settle(() => found() !== undefined, 30_000), `waiting for ${answer}; said: ${JSON.stringify(this.said)}; output: ${this.output}`).toBe(true)
+    return found() as string
+  }
+
+  async quit(): Promise<void> {
+    this.proc.stdin?.end()
+    const timer = setTimeout(() => this.proc.kill('SIGKILL'), 15_000)
+    await this.exited
+    clearTimeout(timer)
+  }
+}
+
+/** The subagents' session files, by run id. */
+export function subagentFiles(ws: Workspace): Map<string, string> {
+  const files = new Map<string, string>()
+  for (const name of fs.readdirSync(path.join(ws.agentDir, 'sessions'), { recursive: true, encoding: 'utf8' })) {
+    const id = /pi-code-(sa-[0-9a-f]{8})-[0-9a-f]{8}\.jsonl$/.exec(name)?.[1]
+    if (id) {
+      expect(files.has(id), `two session files for ${id}`).toBe(false)
+      files.set(id, path.join(ws.agentDir, 'sessions', name))
+    }
+  }
+  return files
 }

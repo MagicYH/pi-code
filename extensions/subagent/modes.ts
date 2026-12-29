@@ -10,12 +10,15 @@ import * as path from 'node:path'
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { cliSettings } from '../internal/cli-settings.ts'
+import { FORK_ENV } from '../internal/fork-child.ts'
 import { hasHumanUI } from '../internal/human-ui.ts'
 import { isProjectApproved } from '../internal/project-approval.ts'
 import { checkoutRoot } from '../internal/project-root.ts'
 import { type AgentConfig, resolveModelAlias } from './agents.ts'
-import { agentHooksEnv, agentMemoryPromptSection, childPromptBody, rpcBaseArgs, unresolvedToolsError, withMemoryTools } from './child.ts'
+import { agentHooksEnv, agentMemoryPromptSection, childPromptBody, forkArgs, rpcBaseArgs, unresolvedToolsError, withMemoryTools } from './child.ts'
+import { cloneSession, isForkAgent } from './fork.ts'
 import { getPiInvocation, removeTmpPrompt, writePromptToTempFile } from './run.ts'
+import { freshSessionId } from './run-log.ts'
 import { type LaunchSpec, newRunId } from './run-manager.ts'
 import type { Run } from './run-types.ts'
 import { type AgentWorktree, cleanupAgentWorktree, createAgentWorktree, restoreAgentWorktree } from './worktree.ts'
@@ -69,6 +72,8 @@ export interface LaunchContext {
   /** Where this session's subagent sessions live; undefined for a --no-session parent,
    * whose runs each get a temp dir removed with the run. */
   sessionRoot: string | undefined
+  /** What a fork is copied from, the tool call that asks for it, and the active tools. */
+  forkFrom?: { session: ExtensionContext['sessionManager']; toolCallId: string; tools?: string[] }
 }
 
 export interface LaunchRequest {
@@ -119,11 +124,50 @@ async function launchWorktree(agent: AgentConfig, runCwd: string, restored: Run 
   return { worktree: created }
 }
 
+type PreparedLaunch = (LaunchSpec & { worktreeRecreated?: boolean }) | { error: string }
+
+/** A fork's spawn spec: a copy of the calling conversation, opened with the parent's own
+ * configuration. A restored one has its copy already. */
+function prepareFork(request: LaunchRequest, context: LaunchContext, runCwd: string, inside: boolean, restored: Run | undefined): PreparedLaunch {
+  if (!restored && runCwd !== path.resolve(context.defaultCwd)) return { error: `A fork works in this session's directory (${context.defaultCwd}); start it without cwd, or use another agent.` }
+  if (!restored && !context.forkFrom) return { error: 'There is no conversation to fork.' }
+  const { sessionDir, tmpSessionDir } = sessionDirFor(restored?.session.dir ?? context.sessionRoot)
+  const cleanup = (): void => {
+    if (tmpSessionDir) fs.rmSync(tmpSessionDir, { recursive: true, force: true })
+  }
+  const id = restored?.id ?? newRunId()
+  let forked: LaunchSpec['forked']
+  if (!restored && context.forkFrom) {
+    const { session, toolCallId, tools } = context.forkFrom
+    const sessionId = freshSessionId(id)
+    const copy = cloneSession(session, { dir: sessionDir, cwd: runCwd, sessionId, runId: id, toolCallId, tools })
+    if ('error' in copy) {
+      cleanup()
+      return { error: `Could not fork: ${copy.error}` }
+    }
+    forked = { sessionId, ...copy }
+  }
+  const invocation = getPiInvocation([...forkArgs(context.projectApproved && inside), ...cliSettings().forwardArgs])
+  return {
+    id,
+    agent: request.agent,
+    agentSource: 'builtin',
+    task: request.task,
+    name: request.name,
+    ownerSessionId: context.ownerSessionId,
+    cwd: runCwd,
+    spawn: { command: invocation.command, baseArgs: invocation.args, cwd: runCwd, env: { [FORK_ENV]: '1' } },
+    sessionDir,
+    forked,
+    cleanup,
+  }
+}
+
 /** Build a run's spawn spec, or say why it cannot start. Creates the temp prompt file
  * and the worktree the run owns; its cleanup removes both. With `restored`, a run brought
  * back from the session's record, it keeps that run's id, session directory and worktree
  * and takes everything else from the agent as it is defined now. */
-export async function prepareLaunch(request: LaunchRequest, context: LaunchContext, restored?: Run): Promise<(LaunchSpec & { worktreeRecreated?: boolean }) | { error: string }> {
+export async function prepareLaunch(request: LaunchRequest, context: LaunchContext, restored?: Run): Promise<PreparedLaunch> {
   const agent = context.agents.find((a) => a.name === request.agent)
   if (!agent) {
     const available = context.agents.map((a) => `"${a.name}"`).join(', ') || 'none'
@@ -137,6 +181,7 @@ export async function prepareLaunch(request: LaunchRequest, context: LaunchConte
   // The model chose a new run's cwd in this session; a restored run's comes from a record,
   // so this project's approval does not extend to a directory outside it.
   const inside = restored === undefined || insideProject(runCwd, context.defaultCwd)
+  if (isForkAgent(agent)) return prepareFork(request, context, runCwd, inside, restored)
 
   // Project/local memory is anchored at the session project (defaultCwd), which is the
   // one projectApproved gated, never the model-supplied cwd.

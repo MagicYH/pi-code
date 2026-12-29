@@ -38,6 +38,7 @@
 import * as os from 'node:os'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { hookFiles, readSettingsDisableAllHooks, stopHookBlockCap } from './hooks/index.ts'
+import { isForkChild } from './internal/fork-child.ts'
 import {
   checkinIntervalMs,
   checkinText,
@@ -466,7 +467,8 @@ export default function goalExtension(pi: ExtensionAPI) {
     endDeferral()
     stopIndicator(ctx)
     const entry = lastGoalEntry(ctx)
-    if (entry?.state !== 'active') return
+    // A fork copies the main conversation, goal included, but the goal is the main agent's.
+    if (entry?.state !== 'active' || isForkChild()) return
     // Claude restores a still-active goal on resume with its counters reset.
     activate(ctx, entry.condition)
     tell(ctx, `Goal restored: ${entry.condition}`, 'info')

@@ -466,6 +466,25 @@ describe('memory extension', () => {
     }
   })
 
+  it('saves to the main store from a fork, without announcing it', async () => {
+    vi.stubEnv('PI_CODE_SUBAGENT', '1')
+    vi.stubEnv('PI_CODE_SUBAGENT_FORK', '1')
+    try {
+      const cwd = cwdDir()
+      const dir = memoryDir(cwd)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'MEMORY.md'), '- [a](a.md): first\n')
+      const notify = vi.fn()
+      const { handlers, getTool } = wire()
+      await handlers.get('session_start')?.({}, { ...ctxFor(cwd), ui: { notify } })
+      expect(notify).not.toHaveBeenCalled()
+      await getTool().execute('id', { action: 'save', name: 'x', description: 'd', content: 'c' })
+      expect(existsSync(join(dir, 'x.md'))).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('reads the index once across turns, re-reading only after a change', async () => {
     const cwd = cwdDir()
     const dir = memoryDir(cwd)

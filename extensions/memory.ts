@@ -20,6 +20,7 @@ import { type ExtensionAPI, type ExtensionCommandContext, getAgentDir, SettingsM
 import { Type } from 'typebox'
 import { atomicWriteFile } from './internal/atomic-write.ts'
 import { claudeConfigDir } from './internal/config-dir.ts'
+import { isForkChild } from './internal/fork-child.ts'
 import { hasHumanUI } from './internal/human-ui.ts'
 import { readManagedSettings } from './internal/managed-settings.ts'
 import { capForContext } from './internal/output-guard.ts'
@@ -632,7 +633,8 @@ export default function memoryExtension(pi: ExtensionAPI): void {
   // into subagents (they get their own store through the agent `memory:` field), so
   // everything here no-ops there: no index injection, no notify, and the tool never
   // touches the parent store. Read per call so tests can flip the env var.
-  const inSubagent = (): boolean => Boolean(process.env.PI_CODE_SUBAGENT)
+  // A fork is the exception: it is a copy of the main conversation, index and tool included.
+  const inSubagent = (): boolean => Boolean(process.env.PI_CODE_SUBAGENT) && !isForkChild()
 
   pi.on('session_start', (_event, ctx) => {
     if (inSubagent()) return
@@ -645,7 +647,7 @@ export default function memoryExtension(pi: ExtensionAPI): void {
     if (storage === 'pi') migrateLegacyStore(ctx.cwd)
     dir = enabled ? resolveMemoryDir(ctx.cwd, override, storage) : memoryDir(ctx.cwd)
     indexCache = null
-    if (!enabled) return
+    if (!enabled || isForkChild()) return
     const count = readIndexQuietly(dir)
       .split('\n')
       .filter((l) => l.startsWith('- ')).length

@@ -10,6 +10,9 @@
  *   agents.ts         discovery and frontmatter
  *   child.ts          how a child is configured before it is spawned
  *   modes.ts          the project-agent gate and a run's spawn spec
+ *   fork.ts           a fork's copy of the conversation and its first prompt
+ *   fork-child.ts     what this extension does inside a fork
+ *   tools.ts          how the two tools are declared
  *   rpc-child.ts      one RPC child process: JSONL, commands, shutdown
  *   run-manager.ts    the run registry and state machine
  *   run-events.ts     folding a child's events into its run
@@ -21,11 +24,12 @@
  * Names the tests reach for are re-exported below.
  */
 import * as os from 'node:os'
-import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
-import { Key, Text } from '@earendil-works/pi-tui'
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { Key } from '@earendil-works/pi-tui'
 import { setAgentRunner } from '../internal/agent-run.ts'
 import { setBackgroundAgentCounter } from '../internal/background-agents.ts'
 import { allShells, shellsStatusText } from '../internal/background-shells.ts'
+import { isForkChild } from '../internal/fork-child.ts'
 import { isMcpToolAliases, MCP_TOOLS_CHANNEL } from '../internal/mcp-alias.ts'
 import { isProjectApprovedSilently } from '../internal/project-approval.ts'
 import { addPromptSection } from '../internal/prompt-options.ts'
@@ -35,18 +39,21 @@ import { SUBAGENT_CHANNEL } from '../internal/subagent-events.ts'
 import { runSubagentStartHooks } from '../internal/subagent-hooks.ts'
 import { setOrderedWidget } from '../internal/widget-order.ts'
 import { skillDirs } from '../skills.ts'
-import { type AgentConfig, type AgentScope, discoverAgents } from './agents.ts'
+import { type AgentConfig, type AgentDiscoveryResult, type AgentScope, discoverAgents } from './agents.ts'
 import { buildHookAgent, forkAgent, setKnownMcpAliases } from './child.ts'
+import { FORK_CONFIG, isForkAgent } from './fork.ts'
+import { registerForkChild } from './fork-child.ts'
 import { checkProjectAgentGate, type LaunchContext, type LaunchRequest, prepareLaunch } from './modes.ts'
 import { Notifier } from './notifier.ts'
-import { MAX_TASKS_PER_CALL, SubagentMessageParams, SubagentParams, type SubagentParamsStatic } from './params.ts'
-import { agentsListText, cannotResumeText, DELEGATION_INTRO, launchedText, othersText, ROUTING_GUIDE, restoredText, SUBAGENT_GUIDELINES, sendResultText, statusDetailText, statusListText, unknownRunText, unreadText, waitingText, widgetLines } from './registry-text.ts'
+import { MAX_TASKS_PER_CALL, type SubagentParamsStatic } from './params.ts'
+import { agentsListText, cannotResumeText, DELEGATION_INTRO, launchedText, othersText, ROUTING_GUIDE, restoredText, sendResultText, statusDetailText, statusListText, unknownRunText, unreadText, waitingText, widgetLines } from './registry-text.ts'
 import { getFinalOutput } from './render.ts'
 import { runSingleAgent } from './run.ts'
 import { needsSnapshot, RUN_ENTRY_TYPE, replayRunEntries, restoreRun, runEntry, runSignature } from './run-log.ts'
 import { runManager, type SendResult } from './run-manager.ts'
 import { type Run, type Delivery as RunDelivery, visibleState } from './run-types.ts'
 import { pruneSubagentSessions, retentionDays, subagentSessionRoot } from './session-store.ts'
+import { SUBAGENT_MESSAGE_TOOL, SUBAGENT_TOOL } from './tools.ts'
 import { subagentWidget } from './widget.ts'
 
 export { AGENT_HOOK_SYSTEM, agentMemoryDir, agentMemorySection, buildHookAgent, setKnownMcpAliases, withMemoryTools } from './child.ts'
@@ -106,22 +113,6 @@ function launchRequests(params: SubagentParamsStatic): LaunchRequest[] | string 
   return [{ agent: params.agent, task: params.task, name: params.name, cwd: params.cwd }]
 }
 
-const preview = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}...` : text)
-
-/** The subagent call as the TUI shows it, after the tool title. */
-function callSummary(args: SubagentParamsStatic, theme: Theme): string {
-  if (args.status !== undefined) return theme.fg('muted', args.status === true ? 'status' : `status ${String(args.status)}`)
-  if (args.cancel) return theme.fg('warning', `cancel ${args.cancel}`)
-  const tasks = args.tasks ?? []
-  if (tasks.length > 0) {
-    const lines = tasks.slice(0, 3).map((task) => `\n  ${theme.fg('accent', task.agent)}${theme.fg('dim', ` ${preview(task.task)}`)}`)
-    const more = tasks.length > 3 ? `\n  ${theme.fg('muted', `... +${tasks.length - 3} more`)}` : ''
-    return `${theme.fg('accent', `${tasks.length} in background`)}${lines.join('')}${more}`
-  }
-  const head = theme.fg('accent', args.agent ?? args.resume ?? '...') + (args.name ? theme.fg('muted', ` (${args.name})`) : '')
-  return args.task ? `${head}\n  ${theme.fg('dim', preview(args.task))}` : head
-}
-
 /** Wait until `owner` has a notice to hand back, or no subagent of its is worth waiting
  * for: none is active, or those that are have long gone quiet. True when there is a notice. */
 async function waitForNotices(owner: string, manager: ReturnType<typeof runManager>, notices: Notifier): Promise<boolean> {
@@ -152,7 +143,7 @@ function duplicateName(requests: LaunchRequest[], runs: Run[]): string | undefin
   return undefined
 }
 
-export default function subagentExtension(pi: ExtensionAPI) {
+export default function subagentExtension(pi: ExtensionAPI): void {
   // Claude's mcp__<server> tool patterns translate against the parent's MCP roster,
   // published by the mcp extension on the shared bus. Optional-chained so a minimal
   // test stub without an event bus can still register the extension.
@@ -161,7 +152,8 @@ export default function subagentExtension(pi: ExtensionAPI) {
   })
 
   // A subagent never starts subagents (no recursion), so in a child nothing below the
-  // agent runner exists: no tools, no roster in its prompt, no commands.
+  // agent runner exists: no tools, no roster in its prompt, no commands. A fork has the
+  // tools in name only.
   const isChild = process.env.PI_CODE_SUBAGENT === '1'
 
   // Claude's experimental `type: "agent"` hooks and `context: fork` skills run a
@@ -202,6 +194,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
 
   if (isChild) {
     pi.on('session_start', (_event, ctx) => registerAgentRunner(ctx))
+    if (isForkChild()) registerForkChild(pi)
     return
   }
 
@@ -343,7 +336,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     recorded = new Map()
     if (!sessionRoot || !currentSessionId) return
     const root = sessionRoot
-    const runs = replayRunEntries(ctx.sessionManager.getEntries?.() ?? [], currentSessionId).map((entry) => restoreRun(entry, root))
+    const runs = replayRunEntries(ctx.sessionManager.getEntries?.() ?? [], currentSessionId).map((entry) => restoreRun(entry, root, ctx.sessionManager.getSessionFile()))
     for (const run of runs) recorded.set(run.id, runSignature(run))
     manager.adopt(reason === 'reload' ? runs.filter((run) => !manager.runs.has(run.id)) : runs)
     recordChanges()
@@ -460,11 +453,19 @@ export default function subagentExtension(pi: ExtensionAPI) {
 
   const goneAgentText = (run: Run): string => `agent "${run.agent}" no longer exists${run.session.file ? `; its history is in ${run.session.file}` : ''}`
 
+  /** Where a restored run's agent is looked up. A project agent may have been started by an
+   * explicit agentScope; the gate decides. A fork has no definition, whatever agent goes by
+   * that name now, and an agent that did is not replaced by a fork once it is gone. */
+  const agentsToRestore = (run: Run, ctx: ExtensionContext): AgentDiscoveryResult => {
+    if (run.fork) return { agents: [FORK_CONFIG], projectAgentsDir: null }
+    const discovery = discoverAgents(ctx.cwd, run.agentSource === 'project' || isProjectApprovedSilently(ctx) ? 'both' : 'user')
+    return { ...discovery, agents: discovery.agents.filter((agent) => !isForkAgent(agent)) }
+  }
+
   /** Resolve a restored run's agent again, through the same gate and the same steps as a
    * launch, so it starts as the agent is defined and trusted now. Returns why it cannot. */
   const prepareRestored = async (run: Run, ctx: ExtensionContext): Promise<string | undefined> => {
-    // A project agent may have been started by an explicit agentScope; the gate decides.
-    const discovery = discoverAgents(ctx.cwd, run.agentSource === 'project' || isProjectApprovedSilently(ctx) ? 'both' : 'user')
+    const discovery = agentsToRestore(run, ctx)
     if (!discovery.agents.some((agent) => agent.name === run.agent)) return goneAgentText(run)
     const refusal = await checkProjectAgentGate([run.agent], undefined, discovery.agents, ctx, discovery.projectAgentsDir)
     if (refusal) return refusal
@@ -514,7 +515,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     return send(params.resume, params.task, 'auto', ctx)
   }
 
-  const launch = async (requests: LaunchRequest[], params: SubagentParamsStatic, ctx: ExtensionContext, owner: string): Promise<ReturnType<typeof reply>> => {
+  const launch = async (requests: LaunchRequest[], params: SubagentParamsStatic, ctx: ExtensionContext, owner: string, toolCallId: string): Promise<ReturnType<typeof reply>> => {
     // Claude merges project agents into the default roster once the project is trusted.
     const agentScope: AgentScope = params.agentScope ?? (isProjectApprovedSilently(ctx) ? 'both' : 'user')
     const discovery = discoverAgents(ctx.cwd, agentScope)
@@ -523,7 +524,7 @@ export default function subagentExtension(pi: ExtensionAPI) {
     if (refusal) return reply(refusal)
 
     // Built after the gate so an approval just granted there counts.
-    const context = launchContext(ctx, discovery.agents, owner)
+    const context: LaunchContext = { ...launchContext(ctx, discovery.agents, owner), forkFrom: { session: ctx.sessionManager, toolCallId, tools: pi.getActiveTools?.() } }
     const lines: string[] = []
     const started: Run[] = []
     for (const request of requests) {
@@ -540,22 +541,9 @@ export default function subagentExtension(pi: ExtensionAPI) {
   }
 
   pi.registerTool({
-    name: 'subagent',
-    label: 'Subagent',
-    description: [
-      'Delegate a task to a specialized agent that works on it separately and reports back. Use it when something in the code has to be found or understood (Explore), when something has to be thought through before acting (Plan), when there is concrete work to complete, such as changing code, running tests, tracking down a failure or deploying (general-purpose), and to run pieces of work that do not depend on each other in parallel.',
-      'Start one with {agent, task} (optionally name), several independent ones in one call with tasks: [...]. The subagent has not seen this conversation: the task must say what to do, what you already know, and what to report.',
-      'Subagents run in the background: the call returns at once with each id, and a notification brings the result each time a subagent finishes a turn. Meanwhile do other work, not the work you gave it, or end your turn: the notification resumes you. Do not poll status or guess results.',
-      "Send answers, corrections and follow-ups on a subagent's own work to it with subagent_message (it keeps its full history); start a new subagent for unrelated work.",
-      'status: true lists them, status: "<id or name>" shows one; cancel: "<id or name>" or "all" stops them.',
-      'To run steps in sequence, start the next subagent after the previous one reports.',
-      'Agents come from ~/.claude/agents and ~/.pi/agent/agents, plus project .claude/agents and .pi/agents once the project is trusted.',
-    ].join(' '),
-    promptSnippet: 'Delegate a task to a specialized agent (Explore, Plan, general-purpose, ...) that works on it separately and reports back',
-    promptGuidelines: SUBAGENT_GUIDELINES,
-    parameters: SubagentParams,
+    ...SUBAGENT_TOOL,
 
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(toolCallId, params, _signal, _onUpdate, ctx) {
       if (process.env.PI_CODE_SUBAGENT) return reply('Nested subagent runs are not allowed: this session is already a subagent.')
       const other = await otherReply(params, ctx)
       if (other) return other
@@ -565,43 +553,15 @@ export default function subagentExtension(pi: ExtensionAPI) {
       if (!owner) return reply('No session is active.')
       const duplicate = duplicateName(requests, manager.list(owner))
       if (duplicate) return reply(`A subagent named "${duplicate}" already exists in this session; pick another name.`)
-      return launch(requests, params, ctx, owner)
-    },
-
-    renderCall(args, theme) {
-      return new Text(theme.fg('toolTitle', theme.bold('subagent ')) + callSummary(args, theme), 0, 0)
-    },
-
-    renderResult(result) {
-      const text = result.content[0]
-      return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
+      return launch(requests, params, ctx, owner, toolCallId)
     },
   })
 
   pi.registerTool({
-    name: 'subagent_message',
-    label: 'Subagent message',
-    description: [
-      'Send a message to a subagent you started (by id or name): an answer to its question, a correction, or follow-up work that builds on what it already did. Unrelated work belongs to a new subagent.',
-      'A running subagent reads it before its next model call; an idle one starts working on it; one whose process was closed is restored with its full history.',
-      'delivery: "follow_up" waits until its current work is done; "interrupt" aborts its current step first.',
-      'The reply arrives as a notification when it finishes the turn; do not poll.',
-    ].join(' '),
-    promptSnippet: 'Answer, correct or give follow-up work to a subagent you started',
-    parameters: SubagentMessageParams,
+    ...SUBAGENT_MESSAGE_TOOL,
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       return send(params.to, params.message, params.delivery ?? 'auto', ctx)
-    },
-
-    renderCall(args, theme) {
-      const delivery = args.delivery && args.delivery !== 'auto' ? theme.fg('muted', ` [${args.delivery}]`) : ''
-      return new Text(`${theme.fg('toolTitle', theme.bold('message '))}${theme.fg('accent', args.to)}${delivery}\n  ${theme.fg('dim', preview(args.message))}`, 0, 0)
-    },
-
-    renderResult(result) {
-      const text = result.content[0]
-      return new Text(text?.type === 'text' ? text.text : '(no output)', 0, 0)
     },
   })
 

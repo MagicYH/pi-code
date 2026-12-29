@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import planModeExtension from '../extensions/plan-mode/index.ts'
 import type { TodoItem } from '../extensions/plan-mode/utils.ts'
@@ -543,6 +543,24 @@ describe('session restore', () => {
     ]
     await s.emit('session_start', {}, restoreCtx(s, entries))
     expect(s.widgets.at(-1)).toEqual(['☑ Config loader', '☐ New field'])
+  })
+
+  it('leaves the plan being carried out to the main agent in a fork', async () => {
+    const todos: TodoItem[] = [{ step: 1, text: 'Config loader', completed: false }]
+    const entries = [{ type: 'custom', customType: 'plan-mode', data: { enabled: false, todos, executing: true } }]
+    const injected = async (): Promise<string> => {
+      const s = setup()
+      await s.emit('session_start', {}, restoreCtx(s, entries))
+      return JSON.stringify((await s.emit('before_agent_start')) ?? '')
+    }
+    expect(await injected()).toContain('EXECUTING PLAN')
+    vi.stubEnv('PI_CODE_SUBAGENT', '1')
+    vi.stubEnv('PI_CODE_SUBAGENT_FORK', '1')
+    try {
+      expect(await injected()).not.toContain('EXECUTING PLAN')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('ignores [DONE:n] markers from a previous plan run', async () => {

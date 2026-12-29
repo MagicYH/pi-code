@@ -21,3 +21,8 @@ Append only, newest last.
 ## [2026-12-24] ingest | Subagent start and MCP servers
 
 - `subagents/messaging-design.md` §6.5: the first `prompt` of a process gets `MCP_TIMEOUT` on top of its 30 s. Evidence: with an MCP server that exits at once, every subagent failed with `prompt got no answer within 30000 ms`, because the child waited 30 s for the server too.
+
+## [2026-12-29] ingest | Fork design
+
+- Created `subagents/fork-design.md`: subagents that start from a copy of the main conversation. Evidence: `tests/e2e/fork.test.ts`, which compares the requests of the main agent and the fork in three API formats.
+- Open: how much a real model API serves from its cache for a fork has not been measured.
