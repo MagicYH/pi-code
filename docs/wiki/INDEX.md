@@ -17,6 +17,7 @@ Every document in the repository. Why some live outside this directory: [Wiki St
 | Change the subagent prompt text or the report cap | [Delegation decisions](subagents/delegation-decisions.md) |
 | Change how subagents run or exchange messages | [Messaging design](subagents/messaging-design.md) |
 | Change how subagents are restored with their session | [Resume design](subagents/resume-design.md) |
+| Change how forks copy the conversation | [Fork design](subagents/fork-design.md) |
 | Run the tests before a push | [CLAUDE.md](../../CLAUDE.md), [End-to-end tests](../../tests/e2e/index.md) |
 | Cut a release | [CONTRIBUTING](../../CONTRIBUTING.md) |
 | Add or move a document | [Wiki Structure](wiki-structure.md) |
@@ -25,7 +26,7 @@ Every document in the repository. Why some live outside this directory: [Wiki St
 
 | Page | What it covers |
 |---|---|
-| [`subagents/`](subagents/INDEX.md) | [Messaging design](subagents/messaging-design.md) (Chinese), [resume design](subagents/resume-design.md) and [delegation decisions](subagents/delegation-decisions.md) |
+| [`subagents/`](subagents/INDEX.md) | [Messaging design](subagents/messaging-design.md) (Chinese), [resume design](subagents/resume-design.md), [fork design](subagents/fork-design.md) and [delegation decisions](subagents/delegation-decisions.md) |
 | [`design/`](design/INDEX.md) | Designs of this fork's features: [context dedup](design/context-dedup.md), [idle compaction](design/idle-compaction.md) |
 | [`wiki-structure.md`](wiki-structure.md) | Where a document goes and what to update with it |
 | [`log.md`](log.md) | What changed in the wiki |

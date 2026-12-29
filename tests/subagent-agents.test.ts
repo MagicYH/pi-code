@@ -102,7 +102,7 @@ describe('discoverAgents', () => {
   it('always offers the bundled builtin agents at lowest precedence', () => {
     const { agents } = discoverAgents(cwd, 'user')
     const builtins = agents.filter((a) => a.source === 'builtin').map((a) => a.name)
-    expect(builtins.sort()).toEqual(['Explore', 'Plan', 'general-purpose'])
+    expect(builtins.sort()).toEqual(['Explore', 'Plan', 'fork', 'general-purpose'])
   })
 
   it('lets a user agent of the same name override a builtin', () => {

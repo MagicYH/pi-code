@@ -42,7 +42,8 @@ export const SUBAGENT_GUIDELINES = [
   'Use the Plan subagent when something has to be thought through before acting: working out an approach, breaking work into steps, judging the impact and the risks.',
   'Use the general-purpose subagent when there is concrete work to complete: changing code, writing tests and getting them to pass, tracking down a failure, running a deployment, putting material together. When a listed subagent is a closer match for the work, use that one.',
   "When a request holds several pieces of work that do not depend on each other, give each its own subagent and start them together in one call with tasks: [...], for example to analyze three modules, or to change the backend and the frontend. Do not put them all in one subagent's task: it would do them one after another.",
-  'Write each subagent task to stand alone, since the subagent has not seen this conversation: what to do, what you already know or ruled out, which files matter, what counts as done, and what to report.',
+  'Use the fork subagent when a piece of work builds on what was discussed, decided or found in this conversation and a task text could not carry that: it starts with a copy of the whole conversation, so its task only says what to do and what to report. Work that can be described on its own goes to one of the other subagents.',
+  'Write each subagent task to stand alone, since the subagent has not seen this conversation (only a fork has): what to do, what you already know or ruled out, which files matter, what counts as done, and what to report.',
   'Subagents run in the background and a notification brings each result, so do not poll subagent status. Do not do the work you gave a subagent yourself while it runs, and wait for its result before you answer the part it covers. Do other work meanwhile, or end your turn: the notification resumes you.',
 ]
 
@@ -349,6 +350,7 @@ export function statusDetailText(run: Run, now: number, contextPercent?: number)
   if (run.unread) lines.push(unreadText(run.unread))
   if (run.last) lines.push(`Last result: ${run.last.outcome}${run.last.needsInput ? ` — needs input: "${run.last.needsInput}"` : ''}`)
   if (run.session.file) lines.push(`Session file: ${run.session.file}`)
+  if (run.fork) lines.push(`Forked from: session ${run.ownerSessionId} at entry ${run.fork.parentEntryId}${run.fork.parentSession ? ` (${run.fork.parentSession})` : ''}`)
   if (run.worktree) lines.push(`Worktree: ${run.worktree.dir} (branch ${run.worktree.branch})`)
   lines.push(...workLogLines(run, now))
   const tail = run.textTail.trim()

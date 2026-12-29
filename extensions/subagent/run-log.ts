@@ -38,6 +38,8 @@ export interface RunEntry {
   /** `file` is a bare name: the directory follows from the parent session. */
   session: { id: string; file?: string }
   cwd: string
+  /** The owner's entry a fork was copied up to; the session is the owner's. */
+  fork?: { parentEntryId: string }
   /** The paths follow from the agent's name and this suffix, never from the record. */
   worktree?: { suffix: string; baseSha: string }
   unread?: number
@@ -106,6 +108,7 @@ export function runEntry(run: Run, first: boolean): RunEntry {
     ...(run.wasInterrupted ? { wasInterrupted: true } : {}),
     session: { id: run.session.id, ...(run.session.file ? { file: path.basename(run.session.file) } : {}) },
     cwd: run.cwd,
+    ...(run.fork ? { fork: { parentEntryId: run.fork.parentEntryId } } : {}),
     ...(run.worktree ? { worktree: { suffix: worktreeSuffix(run.worktree), baseSha: run.worktree.baseSha } } : {}),
     ...(unread > 0 ? { unread } : {}),
     ...(run.last ? { last } : {}),
@@ -165,6 +168,10 @@ function validSession(session: unknown): boolean {
   return session.file === undefined || (isText(session.file) && /^[^\\/]+\.jsonl$/.test(session.file))
 }
 
+function validFork(fork: unknown): boolean {
+  return fork === undefined || (isRecord(fork) && isText(fork.parentEntryId))
+}
+
 function validWorktree(worktree: unknown): boolean {
   if (worktree === undefined) return true
   return isRecord(worktree) && isText(worktree.suffix) && /^[0-9a-f]{8}$/.test(worktree.suffix) && isText(worktree.baseSha) && /^[0-9a-f]{40,64}$/.test(worktree.baseSha)
@@ -173,10 +180,10 @@ function validWorktree(worktree: unknown): boolean {
 /** The entry's data when every part that names a file, a process or a run is well formed. */
 function validEntry(data: unknown): RunEntry | undefined {
   if (!isRecord(data) || data.v !== 1) return undefined
-  const { id, name, agent, agentSource, task, ownerSessionId, state, error, session, cwd, worktree } = data
+  const { id, name, agent, agentSource, task, ownerSessionId, state, error, session, cwd, worktree, fork } = data
   if (!isText(id) || !RUN_ID.test(id) || ![agent, ownerSessionId, cwd].every(isText) || ![name, task, error].every(isOptionalText)) return undefined
   if (!SOURCES.has(agentSource) || !ENTRY_STATES.has(state)) return undefined
-  if (!validSession(session) || !validWorktree(worktree)) return undefined
+  if (!validSession(session) || !validWorktree(worktree) || !validFork(fork)) return undefined
   return data as unknown as RunEntry
 }
 
@@ -196,13 +203,13 @@ export function replayRunEntries(entries: ReadonlyArray<unknown>, ownerSessionId
 const RESTORED_STATE: Record<EntryState, RunState> = { active: 'interrupted', idle: 'parked', stopped: 'stopped', crashed: 'crashed' }
 
 /** A run as it is after its session was left: no process, and nothing to start one with
- * until its agent definition is resolved again. */
-export function restoreRun(entry: RunEntry, sessionDir: string): Run {
+ * until its agent definition is resolved again. `parentSession` is its owner's file. */
+export function restoreRun(entry: RunEntry, sessionDir: string, parentSession?: string): Run {
   const file = entry.session.file === undefined ? undefined : path.join(sessionDir, entry.session.file)
   const usage = usageOf(entry.usage)
   // Without its history it must not carry on as if it remembered. One that never had a turn
-  // has nothing to lose: the run manager starts it afresh with its task.
-  const lost = usage.turns > 0 && (file === undefined || !fs.existsSync(file))
+  // has nothing to lose, unless it is a fork: the run manager starts it afresh with its task.
+  const lost = (usage.turns > 0 || entry.fork !== undefined) && (file === undefined || !fs.existsSync(file))
   const state = lost ? 'crashed' : RESTORED_STATE[entry.state]
   const task = entry.task ?? ''
   return {
@@ -219,6 +226,7 @@ export function restoreRun(entry: RunEntry, sessionDir: string): Run {
     restored: true,
     wasInterrupted: state === 'interrupted' || entry.wasInterrupted === true,
     unread: count(entry.unread),
+    fork: entry.fork ? { parentEntryId: entry.fork.parentEntryId, ...(parentSession ? { parentSession } : {}) } : undefined,
     session: { id: entry.session.id, dir: sessionDir, file },
     generation: 0,
     pending: [],

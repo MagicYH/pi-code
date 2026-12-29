@@ -27,7 +27,7 @@ interface Harness {
   active: () => string[]
 }
 
-const setup = (options: { hasUI?: boolean; prompted?: boolean; maxOutputBytes?: number; active?: string[] } = {}): Harness => {
+const setup = (options: { hasUI?: boolean; prompted?: boolean; maxOutputBytes?: number; active?: string[]; branch?: unknown[] } = {}): Harness => {
   const tools = new Map<string, { name: string; execute: Execute; description: string; parameters: { properties: Record<string, unknown> }; promptGuidelines?: string[] }>()
   const handlers = new Map<string, Handler[]>()
   const sent: Sent[] = []
@@ -51,7 +51,7 @@ const setup = (options: { hasUI?: boolean; prompted?: boolean; maxOutputBytes?: 
     sessionManager: {
       getSessionId: () => 'test-session',
       getSessionFile: () => undefined,
-      getBranch: () => (options.prompted === false ? [] : [{ type: 'message' }]),
+      getBranch: () => options.branch ?? (options.prompted === false ? [] : [{ type: 'message' }]),
     },
   }
   const emit = (event: string, payload: Record<string, unknown> = {}): void => {
@@ -269,6 +269,23 @@ describe('bash tool', () => {
     expect(kept.map(([key]) => key)).toEqual(expect.arrayContaining(['outputSchema', 'constrainedSampling', 'promptSnippet']))
     for (const [key, value] of kept) expect(JSON.stringify(bash[key]), key).toBe(JSON.stringify(value))
     for (const [key, value] of kept) expect(typeof bash[key], key).toBe(typeof value)
+  })
+
+  it('is declared in a fork as the main agent had it, and still refuses to run in the background', async () => {
+    const declared = (parameters: unknown) => [{ type: 'message', message: { role: 'system', toolsAdded: [{ name: 'bash', parameters }] } }]
+    const main = setup({ hasUI: true }).tool('bash')
+    vi.stubEnv('PI_CODE_SUBAGENT', '1')
+    vi.stubEnv('PI_CODE_SUBAGENT_FORK', '1')
+    try {
+      const fork = setup({ hasUI: false, branch: declared(main.parameters) })
+      expect(fork.tool('bash').parameters).toEqual(main.parameters)
+      expect(fork.tool('bash').description).toBe(main.description)
+      await expect(fork.bash('t1', { command: 'echo hi', run_in_background: true })).rejects.toThrow('not available in this session')
+      // A main agent without a UI had none to declare.
+      expect(setup({ hasUI: false, branch: declared({ properties: {} }) }).tool('bash').parameters.properties).not.toHaveProperty('run_in_background')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('states the default timeout in force, not a fixed one', () => {

@@ -17,6 +17,7 @@ import type { AssistantMessage, TextContent } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent'
 import { Key } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
+import { isForkChild } from '../internal/fork-child.ts'
 import { hasHumanUI } from '../internal/human-ui.ts'
 
 import { PLAN_MODE_CHANNEL } from '../internal/plan-mode-state.ts'
@@ -384,7 +385,9 @@ Do NOT attempt to make changes - just describe what you would do.`,
       }
     }
 
-    if (executionMode && todoItems.length > 0) {
+    // A fork made while a plan is carried out has one task of its own; the plan goes on in
+    // the main agent.
+    if (executionMode && todoItems.length > 0 && !isForkChild()) {
       const remaining = todoItems.filter((t) => !t.completed)
       const todoList = remaining.map((t) => `${t.step}. ${t.text}`).join('\n')
       return {
@@ -405,7 +408,7 @@ After completing a step, include a [DONE:n] tag in your response.`,
 
   // Track progress after each turn
   pi.on('turn_end', (event, ctx) => {
-    if (!executionMode || todoItems.length === 0) return
+    if (!executionMode || todoItems.length === 0 || isForkChild()) return
     if (!isAssistantMessage(event.message)) return
 
     const text = getTextContent(event.message)
@@ -418,6 +421,7 @@ After completing a step, include a [DONE:n] tag in your response.`,
 
   // Handle plan completion and plan mode UI
   pi.on('agent_end', async (event, ctx) => {
+    if (isForkChild()) return
     if (executionMode && todoItems.length > 0) {
       settleExecutionRun(ctx)
       return

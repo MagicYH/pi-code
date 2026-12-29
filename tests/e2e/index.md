@@ -20,10 +20,11 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 
 | File | What it is |
 |---|---|
-| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, `runPi` (one headless run), and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`; also answers pi's compaction summary request |
+| [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, `runPi` (one headless run), and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`), and `Pi` (a parent in `--mode rpc` driven over stdin) |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`, `FORKS`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
+| [`fork.test.ts`](fork.test.ts) | Forks: RPC parents with the scripted model, and with a local HTTP server in place of the model API, to compare the requests that go out |
 | [`mcp-startup.test.ts`](mcp-startup.test.ts) | `pi --mode rpc` as the parent, with an MCP server in the Claude config that brings no tools |
 | [`questions.test.ts`](questions.test.ts) | `pi --mode rpc` as the parent (questions are held only in an interactive or RPC parent), driven over stdin |
 | [`tui-widget.test.ts`](tui-widget.test.ts) | Interactive pi in a tmux pane; reads the screen (subagents widget, todo list) and clicks the subagents widget (SGR mouse reports sent with `send-keys -l`) or presses its shortcut |
@@ -60,6 +61,16 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | leaves the session usable without pi-code, and lists the subagents again once it is back | `TRIO` | With pi-code removed from `settings.json`, the session loads with the same messages, none of them a `subagent-run` record, and answers a prompt; the records stay in the file. With it back, `/tasks` lists the three; the model has the tools again with `--tools +subagent,+subagent_message` (pi keeps tools a session dropped inactive), and b resumes. No leftover processes. |
 | does not keep a headless run waiting for an interrupted subagent, or lose them to a rewound branch | `TRIO` | `pi -c -p` answers and exits. With the session's leaf moved back to its first message, as `/tree` does, all three are still listed. No leftover processes. |
 | shows the three subagents again without starting any, and /tasks send resumes one | `TRIO` (TUI) | After `/quit` and `pi -c` the widget shows the three with their states, and no child process exists. `/tasks send b` resumes it. `/tasks stop all` clears the widget. No leftover processes. |
+
+### `fork.test.ts` (RPC parent)
+
+| Case | Script | Checks |
+|---|---|---|
+| starts from the whole conversation, in a session of its own that names the main one | `FORKS`, `GO` | The fork reports the conversation's first prompt and the todo added earlier in the same turn; its `subagent` call is refused. The main session file is the only one outside `subagents/`, has only been appended to, and holds nothing of the fork's. The fork's file, under `subagents/<parent id>/`, has the main branch entry for entry, `parentSession` in its header and one origin marker naming run, session and entry. No leftover processes. |
+| is listed with its origin after a restart and continues from its own history | `FORKS`, `TELL` | After quit and `pi -c`, `/tasks` lists the fork as idle; a message is answered from its history, in the same session file. No leftover processes. |
+| gets its task on resume when pi was gone before it did | `FORKS`, `TELL` | The fork's file is cut back to its origin marker, as a kill between the copy and the first prompt leaves it. The next message brings the task with it. No leftover processes. |
+| forks several times from one call, and from a session that is not saved | `FORKS`, `PAIR` with `--no-session` | Two forks from one `tasks` call both report from the conversation; no main session file exists. No leftover processes. |
+| begins exactly like the main agent's request, so its cache applies (one case each for `anthropic-messages`, `openai-completions`, `openai-responses`) | the stand-in server in the test | With a model and thinking level that are not the default, an appended system prompt, a CLAUDE.md, a memory index and an MCP tool: apart from the messages the fork's first request is identical to the one that forked it (tools, system prompt, model, thinking, cache key), and its messages begin with that request's. Anthropic cache markers are left out of the comparison: they move to the newest message. No leftover processes. |
 
 ### `mcp-startup.test.ts` (RPC parent)
 

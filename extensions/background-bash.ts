@@ -29,8 +29,10 @@ import * as path from 'node:path'
 import { type AgentToolResult, type BashOperations, type BashToolDetails, createBashToolDefinition, createLocalBashOperations, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, formatSize } from '@earendil-works/pi-coding-agent'
 import { type Static, Type } from 'typebox'
 import { type BackgroundShell, forgetShell, MAX_OUTPUT_BYTES, markBackground, registerShell, runningShells, setShellsListener, settleShell, shellCompletionText, shellOutputDir, shellSettings, shellsFooterText, stopAllShells, stopShell } from './internal/background-shells.ts'
+import { isForkChild, recordedParameters } from './internal/fork-child.ts'
 import { hasHumanUI } from './internal/human-ui.ts'
 import { sessionHasTurns, sessionMailbox } from './internal/session-mailbox.ts'
+import { isRecord } from './internal/values.ts'
 
 /** BASH_DEFAULT_TIMEOUT_MS out of the box: two minutes. */
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -293,7 +295,10 @@ export default function backgroundBashExtension(pi: ExtensionAPI, limits: { maxO
   }
 
   pi.on('session_start', (_event, ctx) => {
-    registerBash(backgroundAllowed(ctx))
+    // A fork declares its tools as the main agent did, so that a model API's cache of the
+    // main conversation applies to it. Running in the background is refused all the same.
+    const declared = isForkChild() ? recordedParameters(ctx.sessionManager.getBranch(), 'bash')?.properties : undefined
+    registerBash(backgroundAllowed(ctx) || (isRecord(declared) && 'run_in_background' in declared))
     notices.attach(pi, sessionHasTurns(ctx))
     setShellsListener(() => showFooter(ctx))
     // Commands that kept running across a session switch show from the start.

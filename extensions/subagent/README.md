@@ -16,7 +16,8 @@ user-facing summary is [`docs/subagents.md`](../../docs/subagents.md).
 - **Bounded processes**: at most 8 live children, idle ones closed after 10 minutes or evicted for a queued run, rebuilt transparently with `--session`
 - **Persistent sessions**: kept under `subagents/<parent session id>/`, out of `/resume`, pruned after 30 days
 - **Restored with the session**: reopening a session lists the subagents it had, and a message continues any of them from its history
-- **No recursion, no UI**: a child has no `subagent`, `subagent_message` or `question` tool, and its dialogs are cancelled
+- **Forks**: `agent: "fork"` starts from a copy of the main conversation, in a session of its own that names the main one ([design](../../docs/wiki/subagents/fork-design.md))
+- **No recursion, no UI**: a child has no `subagent`, `subagent_message` or `question` tool (in a fork they are declared but refuse), and its dialogs are cancelled
 - **Controls**: `status`, `cancel`, `/tasks send|stop`, a TUI widget listing up to 5 subagents (active first); `pi -p` waits for its subagents
 
 ## Structure
@@ -27,6 +28,9 @@ subagent/
 ├── index.ts             # The extension: tools, session hooks, /tasks and /agents
 ├── agents.ts            # Agent discovery and frontmatter
 ├── child.ts             # How a child is configured: CLI args, prompt, memory, hooks env
+├── tools.ts             # What the two tools declare, in the main agent and in a fork
+├── fork.ts              # Forks: copying the conversation, its origin marker, the first prompt
+├── fork-child.ts        # What the extension does inside a fork
 ├── modes.ts             # The project-agent gate and a run's spawn spec (prepareLaunch)
 ├── rpc-child.ts         # One RPC child process: JSONL framing, commands, UI auto-cancel, shutdown
 ├── run-manager.ts       # Run registry and state machine: slots, queue, idle close, rebuild, messages
@@ -46,7 +50,8 @@ subagent/
 ├── agents/              # Bundled builtin agents, always available (lowest precedence)
 │   ├── explore.md       # Explore: fast read-only codebase exploration
 │   ├── plan.md          # Plan: read-only implementation planning
-│   └── general-purpose.md   # general-purpose: full capabilities
+│   ├── general-purpose.md   # general-purpose: full capabilities
+│   └── fork.md          # fork: listed for the model; configured by fork.ts, not by this file
 ```
 
 ## Installation
@@ -59,7 +64,7 @@ This tool executes a separate `pi` subprocess with a delegated system prompt and
 
 **Project-local agents** (`.pi/agents/*.md`) are repo-controlled prompts that can instruct the model to read files, run bash commands, etc.
 
-**Default behavior:** Loads the bundled builtin agents (Explore, Plan, general-purpose) plus **user-level agents** from `~/.claude/agents` and `~/.pi/agent/agents`. A user or project agent with the same name overrides a builtin. Discovered agents and their descriptions are listed in the system prompt each turn, so the model can pick one itself; project agent descriptions appear only once the project is approved.
+**Default behavior:** Loads the bundled builtin agents (Explore, Plan, general-purpose, fork) plus **user-level agents** from `~/.claude/agents` and `~/.pi/agent/agents`. A user or project agent with the same name overrides a builtin. Discovered agents and their descriptions are listed in the system prompt each turn, so the model can pick one itself; project agent descriptions appear only once the project is approved.
 
 Project-local agents (`.claude/agents`, `.pi/agents`) load once the project is approved: a default call resolves `agentScope` to `"both"` for an approved project and `"user"` otherwise, and an explicit `agentScope` still narrows or widens it. Every invocation passes the project-agent gate either way.
 
@@ -78,6 +83,7 @@ Ask the auth subagent to use OAuth instead
 | Call | Description |
 |------|-------------|
 | `subagent({ agent, task, name? })` | Start one subagent in the background |
+| `subagent({ agent: "fork", task, name? })` | The same, starting from a copy of this conversation |
 | `subagent({ tasks: [...] })` | Start up to 8 independent subagents |
 | `subagent({ status: true })` / `status: "<id or name>"` | List this session's subagents / show one in detail |
 | `subagent({ cancel: "<id or name>" \| "all" })` | Stop subagents; a message resumes them later |

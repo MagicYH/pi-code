@@ -213,6 +213,13 @@ export function rpcBaseArgs(agent: AgentConfig, aliasModel: string | undefined, 
   return args
 }
 
+/** CLI args for a fork: the parent's trust decision and nothing else. Its model, thinking
+ * level and tools come from the session it opens, and its system prompt is the parent's
+ * (fork-child.ts), so neither a model nor a prompt nor a tool filter is passed. */
+export function forkArgs(projectApproved: boolean): string[] {
+  return ['--mode', 'rpc', projectApproved ? '--approve' : '--no-approve']
+}
+
 /** Claude's agent-frontmatter hooks ride to the child as env; the child's hooks
  * extension merges them for the run only (they die with the process, matching
  * "only while that subagent is running"). Stop converts to SubagentStop, the

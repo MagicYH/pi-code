@@ -17,11 +17,12 @@ import { sharedSlot } from '../internal/shared-slot.ts'
 import { errorMessage } from '../internal/values.ts'
 import { taskWithStartContext } from './child.ts'
 import { hasDescendants } from './descendants.ts'
+import { forkHasTask, forkPrompt } from './fork.ts'
 import { RpcChild, type RpcChildOptions, type RpcEvent } from './rpc-child.ts'
 import { foldEvent, markActive, needsInputOf, oneLine, pushActivity, pushWork, summaryOf } from './run-events.ts'
 import { acquireLock, lockFile, lockHolder, releaseLock } from './run-lock.ts'
 import { freshSessionId } from './run-log.ts'
-import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunState, type Segment, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
+import { type CloseReason, type Delivery, emptyUsage, type LastResult, type PendingMessage, type Run, type RunFork, type RunState, type Segment, type SegmentOutcome, type SpawnSpec } from './run-types.ts'
 import type { AgentWorktree } from './worktree.ts'
 
 /** What a finished segment, a crash, a quiet spell or a user's stop tells the orchestrator. */
@@ -91,6 +92,8 @@ export interface LaunchSpec {
   cwd?: string
   spawn: SpawnSpec
   sessionDir: string
+  /** For a fork: the copy of the conversation it starts from. */
+  forked?: { sessionId: string; file: string; fork: RunFork }
   worktree?: AgentWorktree
   cleanup?: () => void
 }
@@ -276,7 +279,8 @@ export class RunManager {
       state: 'queued',
       cwd: spec.cwd ?? spec.spawn.cwd,
       spawn: spec.spawn,
-      session: { id: freshSessionId(id), dir: spec.sessionDir },
+      fork: spec.forked?.fork,
+      session: { id: spec.forked?.sessionId ?? freshSessionId(id), dir: spec.sessionDir, file: spec.forked?.file },
       generation: 0,
       pending: [{ text: spec.task, delivery: 'auto', receivedAt: now, isTask: true }],
       usage: emptyUsage(),
@@ -438,7 +442,7 @@ export class RunManager {
   /** A child that got as far as naming its session file but never a prompt leaves no file:
    * there is no history to resume, so the run starts over under a new session id. */
   private dropEmptySession(run: Run): void {
-    if (run.usage.turns > 0 || run.session.file === undefined || fs.existsSync(run.session.file)) return
+    if (run.usage.turns > 0 || run.fork || run.session.file === undefined || fs.existsSync(run.session.file)) return
     run.session = { id: freshSessionId(run.id), dir: run.session.dir }
   }
 
@@ -468,6 +472,10 @@ export class RunManager {
       this.crash(run, 'its working directory no longer exists')
       return
     }
+    if (run.fork && !(run.session.file && fs.existsSync(run.session.file))) {
+      this.crash(run, 'its session file is gone')
+      return
+    }
     const busy = await this.sessionFree(run, earlier)
     if (!stillStarting()) return
     if (busy) {
@@ -478,6 +486,8 @@ export class RunManager {
     const contexts = await this.deps.startHooks(run.agent, run.id)
     if (!stillStarting()) return
 
+    // A fork's session exists from the start, so its file says whether its task reached it.
+    const untold = run.fork ? !forkHasTask(run.session.file as string) : !rebuild && run.wasInterrupted === true
     const lock = lockFile(run.session.dir, run.id)
     const sessionArgs = rebuild ? ['--session', run.session.file as string] : ['--session-id', run.session.id, '--session-dir', run.session.dir]
     const child = this.deps.spawn({
@@ -496,11 +506,11 @@ export class RunManager {
       return
     }
     run.child = child
-    pushActivity(run, { kind: 'lifecycle', text: rebuild ? 'process rebuilt from its session' : 'process started' }, this.deps.now())
+    pushActivity(run, { kind: 'lifecycle', text: rebuild && !untold ? 'process rebuilt from its session' : 'process started' }, this.deps.now())
 
     const taken = run.pending.splice(0)
-    // An interrupted run that never got its task: a message alone would make no sense to it.
-    if (!rebuild && run.wasInterrupted && run.task && !taken.some((m) => m.isTask)) taken.unshift({ text: run.task, delivery: 'auto', receivedAt: run.createdAt, isTask: true })
+    // A run cut off before it got its task: a message alone would make no sense to it.
+    if (untold && run.task && !taken.some((m) => m.isTask)) taken.unshift({ text: run.task, delivery: 'auto', receivedAt: run.createdAt, isTask: true })
     run.handshaking = taken.filter((m) => !m.isTask).length
     try {
       const state = await child.call<{ sessionFile?: string; messageCount?: number }>({ type: 'get_state' }, this.config.timeouts.getState)
@@ -527,7 +537,8 @@ export class RunManager {
       // change the user's own sessions and race with other children reading that file.
       const messages = composePending(taken)
       const notes = [rebuild && run.wasInterrupted ? INTERRUPTED_NOTE : '', run.worktreeRecreated ? WORKTREE_NOTE : '']
-      const first = taken.some((m) => m.isTask) ? taskWithStartContext(messages, contexts) : [contexts.filter(Boolean).join('\n'), ...notes, messages].filter(Boolean).join('\n\n')
+      const task = (): string => (run.fork ? forkPrompt(taskWithStartContext(messages, contexts)) : taskWithStartContext(messages, contexts))
+      const first = taken.some((m) => m.isTask) ? task() : [contexts.filter(Boolean).join('\n'), ...notes, messages].filter(Boolean).join('\n\n')
       // S-1: running from the moment the prompt goes out. The child's whole turn can reach
       // us in the same read as the prompt's reply, and its agent_settled must find a
       // running run with a segment, or the result would be dropped as a stray settle.

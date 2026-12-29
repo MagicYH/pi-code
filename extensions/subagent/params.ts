@@ -56,3 +56,4 @@ export const SubagentMessageParams = Type.Object({
  * content text instead, which is what reaches the model.
  */
 export type SubagentParamsStatic = Static<typeof SubagentParams>
+export type SubagentMessageParamsStatic = Static<typeof SubagentMessageParams>
