@@ -468,6 +468,11 @@ describe('todo widget modes', () => {
     expect(ui.widget().render(80)).toEqual(['● Todos (1/3) · ◐ Writing tests'])
   })
 
+  it('names the first active task and counts the others when several are in progress', async () => {
+    const { ui } = await compact([completed(1, 'done'), { id: 2, text: 'write tests', status: 'in_progress', activeForm: 'Writing tests' }, { id: 3, text: 'write docs', status: 'in_progress' }, pending(4, 'later')])
+    expect(ui.widget().render(80)).toEqual(['● Todos (1/4) · ◐ Writing tests +1 more'])
+  })
+
   it('shows only counts without an active task and dims a completed list', async () => {
     const { h, ui } = await compact([pending(1, 'next')])
     const component = ui.widget()
@@ -809,29 +814,12 @@ describe('todo tool argument validation', () => {
     expect(result.details?.todos[0]).toEqual({ id: 1, text: 'a', status: 'in_progress', activeForm: 'Doing a' })
   })
 
-  it('demotes every other in_progress todo, naming each in the message', async () => {
+  it('completes one of several in_progress todos without touching the others', async () => {
     const h = setup()
-    // Replay seeds two simultaneous in_progress todos, which start must collapse.
-    await h.fire(
-      'session_start',
-      {},
-      branchCtx(
-        [
-          resultEntry(
-            [
-              { id: 1, text: 'a', status: 'in_progress' },
-              { id: 2, text: 'b', status: 'in_progress' },
-              { id: 3, text: 'c', status: 'pending' },
-            ],
-            4,
-          ),
-        ],
-        fakeUI(),
-      ),
-    )
-    const result = await h.call({ action: 'start', id: 3 })
-    expect(result.content[0].text).toBe('Started #3: c (moved #1, #2 back to pending)')
-    expect(result.details?.todos.map((t) => t.status)).toEqual(['pending', 'pending', 'in_progress'])
+    for (const text of ['a', 'b', 'c']) await h.call({ action: 'add', text })
+    for (const id of [1, 2, 3]) await h.call({ action: 'start', id })
+    const result = await h.call({ action: 'complete', id: 2 })
+    expect(result.details?.todos.map((t) => t.status)).toEqual(['in_progress', 'completed', 'in_progress'])
   })
 
   it('marks an in_progress todo with [>] in the list output', async () => {

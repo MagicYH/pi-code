@@ -19,9 +19,11 @@
  *             busy: sleep until all three have asked, answer c unasked, say BUSY DONE. The
  *             questions of a and b must come after that, merged into one notice; answer
  *             them, then report
- *   TODO      add three todos, complete #1, start #3 and end the turn with #2 and #3 open
- *             (PLANNED). On the next prompt complete both and say whether the system
+ *   TODO      add three todos, complete #1, start #2 and #3 and end the turn with both in
+ *             progress (PLANNED). On the next prompt complete both and say whether the system
  *             prompt carried the todo reminder (FINISHED reminded=yes|no)
+ *   TRACKING  answer at once with where the model is told when to use the todo tool: the
+ *             tool's description, the prompt's rules (TRACKING description=yes rules=no)
  *   PANELS    start LONG subagent b, stay busy in a bash command for five seconds, add a
  *             todo, then say PANELS UP (for the order of the widgets and the round time line)
  *   MCPTOOL <name>  call that MCP tool, declared upfront, with the text "ping", then report
@@ -64,7 +66,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@ear
 
 type ToolArgs = Parameters<typeof fauxToolCall>[1]
 
-type Message = { role: string; content?: unknown; sections?: Record<string, string | null>; toolName?: string; toolsAdded?: Array<{ name: string }>; toolsRemoved?: Array<{ name: string }> }
+type Message = { role: string; content?: unknown; sections?: Record<string, string | null>; toolName?: string; toolsAdded?: Array<{ name: string; description?: string }>; toolsRemoved?: Array<{ name: string }> }
 type Context = { messages: Message[] }
 
 const textOf = (message: Message | undefined): string => {
@@ -173,6 +175,7 @@ function orchestrator(context: Context) {
   if (first.includes('QUEUE')) return queue(context)
   if (first.includes('PANELS')) return panels(context)
   if (first.includes('MCPTOOL')) return mcpTool(context, first)
+  if (first.includes('TRACKING')) return trackingScript(context)
   if (first.includes('TODO')) return todoScript(context)
   if (first.includes('CONTEXT')) return contextScript(context)
   if (first.includes('ATTACH')) return attachScript(context)
@@ -249,6 +252,7 @@ const TODO_STEPS: ToolArgs[] = [
   { action: 'add', text: 'Write the docs' },
   { action: 'add', text: 'Ship it', activeForm: 'Shipping it' },
   { action: 'complete', id: 1 },
+  { action: 'start', id: 2 },
   { action: 'start', id: 3 },
 ]
 const TODO_FINISH: ToolArgs[] = [
@@ -264,6 +268,17 @@ function todoScript(context: Context) {
   const finishing = done - TODO_STEPS.length
   if (finishing < TODO_FINISH.length) return fauxAssistantMessage([fauxToolCall('todo', TODO_FINISH[finishing])])
   return fauxAssistantMessage(`FINISHED reminded=${yesNo(systemText(context).includes('The todo list has unfinished items'))}`)
+}
+
+/** TRACKING: which of the two places that say when to use the todo tool reached the model. */
+function trackingScript(context: Context) {
+  const description =
+    context.messages
+      .flatMap((message) => message.toolsAdded ?? [])
+      .filter((tool) => tool.name === 'todo')
+      .at(-1)?.description ?? ''
+  const rules = currentSection(context, 'rules')
+  return fauxAssistantMessage(`TRACKING description=${yesNo(/3 or more distinct steps/.test(description))} rules=${yesNo(rules.includes('Use the todo tool'))}`)
 }
 
 /** PANELS: one tool call per request, so the todo list appears after the subagents. */

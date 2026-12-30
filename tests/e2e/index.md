@@ -21,7 +21,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | File | What it is |
 |---|---|
 | [`helpers.ts`](helpers.ts) | Workspace setup (settings, a stored faux key), the pi environment, the leftover-process check, `runPi` (one headless run), and `startTui` (interactive pi in a tmux server of its own, with extra arguments such as `-c`), and `Pi` (a parent in `--mode rpc` driven over stdin) |
-| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`, `FORKS`; also answers pi's compaction summary request |
+| [`fixtures/faux-model.ts`](fixtures/faux-model.ts) | The scripted model. Orchestrator scripts: `ASK`, `PARALLEL`, `WIDGET`, `MANY`, `CANCEL`, `STALL`, `ROUTE`, `QUEUE`, `TODO`, `TRACKING`, `PANELS`, `MCPTOOL`, `CONTEXT`, `SUBCTX`, `ATTACH`, `IDLE`, `TRIO`, `FORKS`; also answers pi's compaction summary request |
 | [`subagent.test.ts`](subagent.test.ts) | Headless runs: `pi --mode json -p` as the parent, `pi --mode rpc` children |
 | [`subagent-resume.test.ts`](subagent-resume.test.ts) | Subagents after the main pi process restarts: `pi --mode rpc` parents driven over stdin, one after another on the same session, and the TUI |
 | [`fork.test.ts`](fork.test.ts) | Forks: RPC parents with the scripted model, and with a local HTTP server in place of the model API, to compare the requests that go out |
@@ -33,6 +33,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time above the editor, in the conversation and in the session file |
 | [`plugin-mcp.test.ts`](plugin-mcp.test.ts) | Headless runs with an installed Claude plugin that ships an MCP server |
+| [`todo-guidance.test.ts`](todo-guidance.test.ts) | Headless runs where the model reports which instructions on the todo tool reached it |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
 ## Cases
@@ -92,7 +93,14 @@ Every case starts from `TRIO`: a idle, b inside a 47 s bash command, c waiting f
 | lists each subagent with its work, active first, and clears once all are stopped | `WIDGET` | Header counts; a running subagent shows the work it was given and a running time that keeps counting while the main agent is idle, an idle one its `SUMMARY` and how long it ran. The running one is listed first; after `/tasks stop b` the idle one is listed before the stopped one. `/tasks stop all` clears the widget. No leftover processes. |
 | folds runs past the first five away, and a click lists them all and folds them again | `MANY` | Seven runs (b running, c1 to c6 idle): five listed and `… 2 more (ctrl+alt+s or click to show all)`. A left click on that line lists all seven, each once, and `▴ show fewer (ctrl+alt+s or click)`; a click on a row folds them again. `Ctrl+Alt+S` (`C-M-s`) expands and folds the same way. `/tasks stop all` clears the widget. No leftover processes. |
 | offers the shortcut alone in regular mode, where the terminal owns the mouse | `MANY` with `tuiMode: "regular"` | Five listed and `… 2 more (ctrl+alt+s to show all)`, no click offered. `Ctrl+Alt+S` lists all seven with `▴ show fewer (ctrl+alt+s)` and folds them again. `/tasks stop all` clears the widget. No leftover processes. |
-| reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 open leaves `Todos (1/3)` on screen, with the in-progress todo's activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+| reminds the model of an unfinished list and clears the list once every todo is completed | `TODO` | A turn that ends with #2 and #3 both in progress leaves `Todos (1/3)` on screen, with both marked in progress and #3 under its activeForm. The next run's system prompt carries the todo reminder (`reminded=yes`); the model completes both, and once the run settles the widget is gone and `/todos` lists nothing. No leftover processes. |
+
+### `todo-guidance.test.ts` (headless)
+
+| Case | Script | Checks |
+|---|---|---|
+| in the tool description and the rules by default | `TRACKING` | The model is told when to use the todo tool in both places. No leftover processes. |
+| still in the tool description under an output style that replaces the rules | `TRACKING` with a custom output style without `keep-coding-instructions` | The style removes pi's rules, and the tool's description still says when to use it. No leftover processes. |
 
 ### `prompt-preview.test.ts` (real TUI via tmux)
 
