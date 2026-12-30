@@ -7,8 +7,8 @@
  * - Shows the full list above the editor by default, or one progress line on request
  *
  * Todos move through a status machine: pending -> in_progress -> completed.
- * Exactly one todo is in_progress at a time; `start` moves any other
- * in_progress todo back to pending. An optional activeForm label (present
+ * Several todos can be in_progress at once, as in Claude Code's task list: work
+ * handed to subagents runs in parallel. An optional activeForm label (present
  * continuous, e.g. "Writing tests") is shown while a todo is in_progress.
  *
  * The list is kept from going stale the way Claude Code keeps its own: while
@@ -75,6 +75,32 @@ const TodoParams = Type.Object({
 
 type TodoParamsType = Static<typeof TodoParams>
 
+/** When to use the tool is said here, as in Claude Code's TaskCreate, and not only in the
+ * prompt rules: a custom output style or system prompt replaces the rules, while the tool's
+ * description always goes out with the tool. */
+export const TODO_DESCRIPTION = `Keep a todo list for the work in this session. It tracks your progress, keeps multi-step work organized, and shows the user what you are doing and what is left.
+
+When to use it, without being asked:
+- The work takes 3 or more distinct steps or actions, including steps you hand to subagents.
+- The work needs planning or touches several parts of the project.
+- The user gives you several things to do (numbered, comma-separated or in prose), or asks for a todo list.
+- New instructions arrive while you work: add them as todos right away.
+- You find follow-up work along the way: add it instead of keeping it in mind.
+
+When not to use it:
+- There is a single, straightforward task, or fewer than 3 trivial steps.
+- The request is purely conversational or informational.
+
+How to use it:
+- Add the todos before you start, one per step, each a short imperative title that names the outcome ("Fix the login redirect").
+- start a todo before you begin its work, and complete it as soon as the work is done. Several todos can be in_progress at once when their work runs in parallel, for example one per subagent.
+- Complete a todo only when its work is fully done. While tests fail, the change is partial or an error is unresolved, leave it in_progress and add a todo for what is in the way.
+- Delete a todo that no longer applies.
+
+Actions: add (text, optional activeForm), start (id, optional activeForm), complete (id), delete (id), clear (removes every todo), list. Status: pending -> in_progress -> completed.
+
+Instructions written for Claude Code call this tool TodoWrite, or TaskCreate, TaskUpdate and TaskList.`
+
 const TOOL_NAME = 'todo'
 const STATE_ENTRY_TYPE = 'pi-code:todo'
 const WIDGET_KEY = 'todos'
@@ -116,6 +142,17 @@ const overlayLabel = (todo: Todo, theme: Theme): string => {
   if (todo.status === 'completed') return theme.fg('dim', todo.text)
   if (todo.status === 'in_progress') return theme.fg('text', todo.activeForm ?? todo.text)
   return theme.fg('muted', todo.text)
+}
+
+/** The one-line widget's active part: the first in_progress todo, and how many more there are. */
+const activeDetail = (todos: Todo[], theme: Theme): string => {
+  const started = todos.filter((todo) => todo.status === 'in_progress')
+  const active = started.at(0)
+  // As Claude Code's spinner label: the first of activeForm and text that is not blank.
+  const label = [active?.activeForm, active?.text].map((part) => part?.replace(/\s+/g, ' ').trim()).find(Boolean)
+  if (!label) return ''
+  const others = started.length > 1 ? theme.fg('dim', ` +${started.length - 1} more`) : ''
+  return ` · ${statusGlyph('in_progress', theme)} ${theme.fg('text', label)}${others}`
 }
 
 interface OverlayLayout {
@@ -225,11 +262,7 @@ class TodoOverlay {
     const headingIcon = hasActive ? '●' : '○'
     const heading = theme.fg(headingColor, `${headingIcon} Todos (${completed}/${todos.length})`)
     if (this.mode === 'compact') {
-      const active = todos.find((todo) => todo.status === 'in_progress')
-      // As Claude Code's spinner label: the first of activeForm and text that is not blank.
-      const label = [active?.activeForm, active?.text].map((part) => part?.replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
-      const detail = label && ` · ${statusGlyph('in_progress', theme)} ${theme.fg('text', label)}`
-      return [truncate(heading + detail)]
+      return [truncate(heading + activeDetail(todos, theme))]
     }
     const lines = [truncate(heading)]
 
@@ -467,16 +500,9 @@ export default function todoExtension(pi: ExtensionAPI) {
     if (params.id === undefined) return fail('start', 'id required for start')
     const todo = todos.find((t) => t.id === params.id)
     if (!todo) return fail('start', `#${params.id} not found`)
-    const demoted = todos.filter((t) => t.status === 'in_progress' && t.id !== todo.id)
-    for (const other of demoted) other.status = 'pending'
     todo.status = 'in_progress'
     if (params.activeForm) todo.activeForm = params.activeForm
-    let text = `Started #${todo.id}: ${todo.text}`
-    if (demoted.length > 0) {
-      const movedIds = demoted.map((t) => `#${t.id}`).join(', ')
-      text += ` (moved ${movedIds} back to pending)`
-    }
-    return ok('start', text)
+    return ok('start', `Started #${todo.id}: ${todo.text}`)
   }
 
   const handleComplete = (params: TodoParamsType) => {
@@ -508,12 +534,11 @@ export default function todoExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: TOOL_NAME,
     label: 'Todo',
-    description:
-      'Manage a todo list for tracking multi-step progress. Actions: add (text, optional activeForm), start (id, mark in_progress), complete (id), delete (id), clear, list. Status machine: pending -> in_progress -> completed. Exactly one todo is in_progress at a time; start moves any other in_progress todo back to pending.',
+    description: TODO_DESCRIPTION,
     promptSnippet: 'Manage a todo list to plan and track multi-step work',
     promptGuidelines: [
       'Use the todo tool to create todos for any multi-step work (3+ steps) or when the user gives you a list of tasks. Skip it for single trivial tasks and purely conversational requests.',
-      "Keep exactly one todo in_progress at a time: mark a todo in_progress (todo action start) BEFORE beginning work on it, passing activeForm as a present-continuous label (e.g. 'Writing tests').",
+      "Mark a todo in_progress (todo action start) BEFORE beginning work on it, passing activeForm as a present-continuous label (e.g. 'Writing tests'). Several can be in_progress at once when their work runs in parallel, such as one per running subagent.",
       'Mark a todo completed (todo action complete) IMMEDIATELY after finishing it; never batch completions or leave finished work in_progress.',
       'When a todo is done by a subagent or other background work, complete it once the result arrives, even if you have started another todo since. Before you end your turn, complete every finished todo and delete every todo that no longer applies.',
     ],

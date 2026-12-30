@@ -138,8 +138,8 @@ describe.skipIf(!E2E_SUPPORTED || !hasTmux())('todo widget in the real TUI', () 
       expect(await settle(shows('faux-1'), 30_000), screen()).toBe(true)
       tmux('send-keys', 'TODO plan', 'Enter')
 
-      // The turn ends with #2 and #3 open: the list stays on screen.
-      const open = ['● Todos (1/3)', '├─ ✓ Build the API', '├─ ○ Write the docs', '└─ ◐ Shipping it']
+      // The turn ends with #2 and #3 both in progress: the list stays on screen.
+      const open = ['● Todos (1/3)', '├─ ✓ Build the API', '├─ ◐ Write the docs', '└─ ◐ Shipping it']
       expect(await settle(shows('PLANNED', ...open), 30_000), screen()).toBe(true)
 
       // The next run carries the open list in its system prompt; the model completes both,

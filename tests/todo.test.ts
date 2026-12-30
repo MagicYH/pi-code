@@ -102,16 +102,16 @@ describe('todo tool status machine', () => {
     expect(result.details.todos).toEqual([])
   })
 
-  it('starts a todo and demotes any other in_progress todo back to pending', async () => {
+  it('starts a todo and leaves the others in_progress', async () => {
     await call({ action: 'add', text: 'one' })
     await call({ action: 'add', text: 'two' })
     await call({ action: 'start', id: 1, activeForm: 'Doing one' })
     const result = await call({ action: 'start', id: 2 })
 
     const byId = new Map(result.details.todos.map((t) => [t.id, t]))
-    expect(byId.get(1)?.status).toBe('pending')
+    expect(byId.get(1)?.status).toBe('in_progress')
     expect(byId.get(2)?.status).toBe('in_progress')
-    expect(result.content[0].text).toContain('moved #1 back to pending')
+    expect(result.content[0].text).toBe('Started #2: two')
   })
 
   it('keeps the activeForm label set on start', async () => {
