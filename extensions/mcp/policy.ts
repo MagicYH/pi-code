@@ -114,7 +114,7 @@ function parsePolicyEntry(entry: unknown): McpPolicyEntry | undefined {
  * documents. An allowlist `serverName` entry is limited to letters, numbers, hyphens and
  * underscores (a denylist name accepts any non-empty string). `allowed` is null when no
  * honored scope sets the key; an empty list is an explicit lockdown (deny all). */
-export function mcpAllowDeny(scopeFiles: string[] = [], managedFile: string = managedSettingsFile()): McpPolicy {
+export function mcpAllowDeny(scopeFiles: string[] = [], managedFile: string | undefined = managedSettingsFile()): McpPolicy {
   const read = (file: string): Record<string, unknown> => {
     let raw: string
     try {
@@ -133,7 +133,7 @@ export function mcpAllowDeny(scopeFiles: string[] = [], managedFile: string = ma
     }
   }
   const entries = (value: unknown): McpPolicyEntry[] => (Array.isArray(value) ? value.map(parsePolicyEntry).filter((entry): entry is McpPolicyEntry => entry !== undefined) : [])
-  const managed = read(managedFile)
+  const managed = managedFile === undefined ? {} : read(managedFile)
   const scopes = scopeFiles.map(read)
   const allowSources = managed.allowManagedMcpServersOnly === true ? [managed] : [managed, ...scopes]
   const allowSet = allowSources.some((settings) => Array.isArray(settings.allowedMcpServers))
@@ -228,8 +228,9 @@ function serverAllowed(name: string, config: ServerConfig, allowed: McpPolicyEnt
  * the same empty set (deny-all) rather than reopening those scopes: the lockdown intent
  * means a corrupt or truncated policy file must not become an allow-all. The allow/deny
  * lists still filter the returned set. */
-export function loadManagedMcpServers(managedFile: string = managedSettingsFile()): Record<string, ServerConfig> | null {
+export function loadManagedMcpServers(managedFile: string | undefined = managedSettingsFile()): Record<string, ServerConfig> | null {
   const file = managedMcpPath(managedFile)
+  if (file === undefined) return null // turned off by the user
   let raw: string
   try {
     raw = fs.readFileSync(file, 'utf-8')

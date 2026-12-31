@@ -33,6 +33,7 @@ Each test makes a throwaway workspace with its own `HOME` and pi agent dir. pi n
 | [`idle-compaction.test.ts`](idle-compaction.test.ts) | Interactive pi in a tmux pane with the idle time cut to seconds; reads the screen, the session file, and what a `PreCompact` hook received |
 | [`round-time.test.ts`](round-time.test.ts) | Interactive pi in a tmux pane; reads the round time above the editor, in the conversation and in the session file |
 | [`plugin-mcp.test.ts`](plugin-mcp.test.ts) | Headless runs with an installed Claude plugin that ships an MCP server |
+| [`managed-settings.test.ts`](managed-settings.test.ts) | Headless runs on a machine with a Claude managed directory. [`fixtures/managed-dir.mjs`](fixtures/managed-dir.mjs), preloaded into pi and its subagents, redirects reads of the fixed system path to the workspace |
 | [`todo-guidance.test.ts`](todo-guidance.test.ts) | Headless runs where the model reports which instructions on the todo tool reached it |
 | [`context-dedup.test.ts`](context-dedup.test.ts) | A directory with an `AGENTS.md` at three levels: headless runs where the model (parent or subagent) counts what reached its system prompt or a tool result, and the startup report in the TUI |
 
@@ -154,6 +155,17 @@ Layout: `~/AGENTS.md`, `~/Project/AGENTS.md` and `~/Project/Source/AGENTS.md` sh
 | dedupes the memory a subagent loads for itself | `SUBCTX` | The parent delegates `CONTEXT` to a subagent, a `pi --mode rpc` child in the same directory; the child's own system prompt has the same counts as the first case. No leftover processes. |
 | attaches pointers for a subdirectory CLAUDE.md and a scoped rule whose text is already in context | `ATTACH` with the project trusted | `Source/sub/CLAUDE.md` copies `Source/AGENTS.md`, and a rule scoped to `sub/**` is one of its sections. Reading `sub/notes.txt` attaches two pointers and no marked text. Off: the read's result carries both in full. No leftover processes. |
 | reports the memory files and how alike they are when the session starts, and every section on /context-files | none (TUI) | Interactive pi shows the file list with sizes before and after, the similar pairs and the `/context-files` hint at startup; `/context-files` lists each file's sections as delivered there, only here, or also elsewhere. No leftover processes. |
+
+### `managed-settings.test.ts` (headless)
+
+The managed directory holds a `CLAUDE.md` and a `claudeMd` key, each with a mark of its own, or a `managed-mcp.json`.
+
+| Case | Script | Checks |
+|---|---|---|
+| loads managed instructions by default, and not with piCode.managedSettings false | `CONTEXT` | Both marks reach the system prompt by default and neither with the setting off; `PI_CODE_MANAGED_SETTINGS=on` brings them back. No leftover processes. |
+| keeps them out of a subagent too | `SUBCTX` | The subagent's own system prompt has both marks by default and neither with `PI_CODE_MANAGED_SETTINGS=off`. No leftover processes. |
+| honors the switch in the user's Claude env block, but not in a project's | `CONTEXT` | A trusted project's `env` cannot turn it off, and the dropped key is reported on stderr; the user's `~/.claude/settings.json` can. No leftover processes. |
+| lifts managed-mcp.json's exclusive control over the user's MCP servers | `MCPTOOL` | With an empty `managed-mcp.json` the user's server is missing; with the setting off its tool answers. No leftover processes. |
 
 ## Shell end-to-end scripts
 

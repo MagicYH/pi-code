@@ -83,7 +83,7 @@ import { fullReport, startupReport } from './internal/context-report.ts'
 import { externalImportDecision, externalImportKey, rememberExternalImportDecision } from './internal/external-imports.ts'
 import { hasHumanUI } from './internal/human-ui.ts'
 import { type InstructionLoadEvent, memoryTypeForPath, publishInstructionLoad } from './internal/instruction-events.ts'
-import { managedSettingsPath, readManagedSettings } from './internal/managed-settings.ts'
+import { managedConfigEnabled, managedSettingsPath, readManagedSettings } from './internal/managed-settings.ts'
 import { capForContext, sliceBytes } from './internal/output-guard.ts'
 import { globToRegExpSource } from './internal/path-rules.ts'
 import { isGatedFileApproved, isProjectApproved, isProjectApprovedSilently } from './internal/project-approval.ts'
@@ -406,13 +406,20 @@ export function managedClaudeMdPath(): string {
   return managedClaudeMdPathOverride ?? path.join(path.dirname(managedSettingsPath()), 'CLAUDE.md')
 }
 
-/** The managed CLAUDE.md file body, or '' when absent or unreadable. */
+/** The managed CLAUDE.md file body, or '' when absent, unreadable or turned off. */
 function readManagedClaudeMdFile(): string {
+  if (!managedConfigEnabled()) return ''
   try {
     return fs.readFileSync(managedClaudeMdPath(), 'utf-8')
   } catch {
     return ''
   }
+}
+
+/** The managed CLAUDE.md path while it is loaded on its own; turned off, it is a file like
+ * any other, which an @import may name. */
+function managedMemoryPaths(): string[] {
+  return managedConfigEnabled() ? [managedClaudeMdPath()] : []
 }
 
 /** pi's exact per-file wrapper inside <project_context>, reconstructed from
@@ -1180,7 +1187,7 @@ export default function contextImportsExtension(pi: ExtensionAPI) {
     const ownPaths = [...files.native, ...localContexts, ...files.siblings].map((file) => file.path)
     if (userContext !== undefined) ownPaths.push(userContext.path)
     if (projectDotClaude !== undefined) ownPaths.push(projectDotClaude.path)
-    ownPaths.push(managedClaudeMdPath())
+    ownPaths.push(...managedMemoryPaths())
     const seenSet = new Set(realRoots(ownPaths))
 
     // Claude's --add-dir memory loading, env-gated. The files join the seen set

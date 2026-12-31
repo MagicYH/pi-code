@@ -66,7 +66,8 @@ export function skillDirs(cwd: string, home: string, trusted: boolean): string[]
   // directory. Useful for container or CI sessions that should not load
   // operator-provisioned skills." The enterprise dir beside managed-settings.json is
   // that directory here; personal and project skills are unaffected.
-  const enterprise = process.env.CLAUDE_CODE_DISABLE_POLICY_SKILLS === '1' ? [] : [path.join(path.dirname(managedSettingsFile()), '.claude', 'skills')]
+  const managedFile = managedSettingsFile()
+  const enterprise = managedFile === undefined || process.env.CLAUDE_CODE_DISABLE_POLICY_SKILLS === '1' ? [] : [path.join(path.dirname(managedFile), '.claude', 'skills')]
   const candidates = [...enterprise, path.join(claudeConfigDir(home), 'skills')]
   // Claude loads skills from every .claude/skills between cwd and the repository
   // root; the list goes nearest-first so findClaudeSkill's first match is the

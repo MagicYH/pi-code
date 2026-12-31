@@ -32,7 +32,7 @@ import { SettingsManager } from '@earendil-works/pi-coding-agent'
 
 import { runningBackgroundAgents } from './internal/background-agents.ts'
 import { setIdleCompactionActive } from './internal/idle-compaction-state.ts'
-import { piCodeSetting } from './internal/pi-code-settings.ts'
+import { piCodeSetting, pickSetting, type SettingSources, switchValue } from './internal/pi-code-settings.ts'
 import { parseNumericEnv } from './internal/values.ts'
 import { warnOnce } from './internal/warn-once.ts'
 
@@ -51,42 +51,14 @@ export interface IdleCompactionConfig {
   minPercent: number
 }
 
-/** Where each setting comes from: the environment first, then `piCode.*` in pi's settings.json. */
-export interface ConfigSources {
-  env: Record<string, string | undefined>
-  setting: (key: string) => unknown
+export interface ConfigSources extends SettingSources {
   /** pi's own `compaction.enabled`: off means no automatic compaction of any kind. */
   piCompactionEnabled: boolean
-}
-
-const SWITCH: Record<string, boolean> = { on: true, off: false, true: true, false: false, '1': true, '0': false }
-
-function switchValue(raw: unknown): boolean | undefined {
-  if (typeof raw === 'boolean') return raw
-  return typeof raw === 'string' ? SWITCH[raw.trim().toLowerCase()] : undefined
 }
 
 function numberValue(raw: unknown): number | undefined {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined
   return typeof raw === 'string' ? parseNumericEnv(raw) : undefined
-}
-
-/** One setting: the environment variable if it parses, else the settings key if it
- * parses, else the default. A value that is set but does not parse is reported. */
-function pick<T>(sources: ConfigSources, envName: string, key: string, parse: (raw: unknown) => T | undefined, fallback: T, warn: (message: string) => void): T {
-  const fromEnv = sources.env[envName]
-  if (fromEnv !== undefined && fromEnv.trim() !== '') {
-    const parsed = parse(fromEnv)
-    if (parsed !== undefined) return parsed
-    warn(`pi-code: ignoring ${envName}=${JSON.stringify(fromEnv)}: not a valid value`)
-  }
-  const fromSettings = sources.setting(key)
-  if (fromSettings !== undefined) {
-    const parsed = parse(fromSettings)
-    if (parsed !== undefined) return parsed
-    warn(`pi-code: ignoring piCode.${key}=${JSON.stringify(fromSettings)} in pi's settings.json: not a valid value`)
-  }
-  return fallback
 }
 
 const percentValue = (raw: unknown): number | undefined => {
@@ -95,9 +67,9 @@ const percentValue = (raw: unknown): number | undefined => {
 }
 
 export function resolveIdleCompactionConfig(sources: ConfigSources, warn: (message: string) => void = () => {}): IdleCompactionConfig {
-  const on = pick(sources, IDLE_COMPACTION_ENV, 'idleCompaction', switchValue, true, warn)
-  const minutes = pick(sources, IDLE_COMPACTION_MINUTES_ENV, 'idleCompactionMinutes', numberValue, DEFAULT_IDLE_MINUTES, warn)
-  const minPercent = pick(sources, IDLE_COMPACTION_MIN_PERCENT_ENV, 'idleCompactionMinPercent', percentValue, DEFAULT_MIN_PERCENT, warn)
+  const on = pickSetting(sources, IDLE_COMPACTION_ENV, 'idleCompaction', switchValue, true, warn)
+  const minutes = pickSetting(sources, IDLE_COMPACTION_MINUTES_ENV, 'idleCompactionMinutes', numberValue, DEFAULT_IDLE_MINUTES, warn)
+  const minPercent = pickSetting(sources, IDLE_COMPACTION_MIN_PERCENT_ENV, 'idleCompactionMinPercent', percentValue, DEFAULT_MIN_PERCENT, warn)
   return { enabled: on && minutes > 0 && sources.piCompactionEnabled, idleMs: Math.max(0, minutes) * 60_000, minPercent }
 }
 

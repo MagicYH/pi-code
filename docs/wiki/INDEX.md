@@ -13,6 +13,7 @@ Every document in the repository. Why some live outside this directory: [Wiki St
 | Task | Read |
 |---|---|
 | Use my Claude hooks, MCP servers, skills or plugins | [Hooks](../hooks.md), [MCP](../mcp.md), [Skills](../skills.md), [Plugins](../plugins.md) |
+| Stop pi from loading Claude's `managed-settings.json` | [Settings `env`](../settings-env.md#turning-the-managed-directory-off) |
 | Define a subagent, or find out what a running one is doing | [Subagents](../subagents.md) |
 | Change the subagent prompt text or the report cap | [Delegation decisions](subagents/delegation-decisions.md) |
 | Change how subagents run or exchange messages | [Messaging design](subagents/messaging-design.md) |
@@ -47,7 +48,7 @@ Every document in the repository. Why some live outside this directory: [Wiki St
 | [`output-styles.md`](../output-styles.md) | Claude output styles |
 | [`plugins.md`](../plugins.md) | Installed Claude marketplace plugins |
 | [`session-extras.md`](../session-extras.md) | Project trust, plan mode, todos, checkpoints, questions, notifications and other small extensions |
-| [`settings-env.md`](../settings-env.md) | `env` blocks from settings, `--settings` and `--setting-sources` |
+| [`settings-env.md`](../settings-env.md) | `env` blocks from settings, the switch for the managed directory, `--settings` and `--setting-sources` |
 | [`skills.md`](../skills.md) | Skills from `.claude/skills` |
 | [`statusline.md`](../statusline.md) | Claude `statusLine` commands |
 | [`subagents.md`](../subagents.md) | Background subagents: launching, messaging, notifications, agent definitions |
