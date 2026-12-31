@@ -7,12 +7,30 @@
  * lists, MCP allow/deny). Managed-only keys are honored from this file alone:
  * the same key in user or project settings is ignored, so a repository or a
  * local settings edit can neither impersonate nor override the policy.
+ *
+ * The policy is written for Claude Code, so the user can tell pi-code to leave it
+ * alone: `piCode.managedSettings: false` in pi's settings.json, or
+ * PI_CODE_MANAGED_SETTINGS=off for one run. That covers everything in the directory:
+ * managed-settings.json and its drop-ins, managed-mcp.json, CLAUDE.md, and the
+ * enterprise skills and commands. A repository cannot turn it off: pi's settings.json is
+ * the user's, and PI_CODE_* keys are dropped from a project's `env`.
  */
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { piCodeSetting, pickSetting, switchValue } from './pi-code-settings.ts'
 import { isRecord } from './values.ts'
+import { warnOnce } from './warn-once.ts'
+
+export const MANAGED_SETTINGS_ENV = 'PI_CODE_MANAGED_SETTINGS'
+
+/** Whether the managed directory is loaded: PI_CODE_MANAGED_SETTINGS, else
+ * `piCode.managedSettings`, else yes. A value that is neither on nor off is reported and
+ * skipped, so a typo leaves the policy in force. */
+export function managedConfigEnabled(): boolean {
+  return pickSetting({ env: process.env, setting: (key) => piCodeSetting(key) }, MANAGED_SETTINGS_ENV, 'managedSettings', switchValue, true, warnOnce)
+}
 
 /** The OS managed-settings.json path Claude Code documents per platform. */
 export function managedSettingsPath(platform: NodeJS.Platform = process.platform): string {
@@ -29,15 +47,18 @@ export function setManagedSettingsPath(file?: string): void {
   managedSettingsFileOverride = file
 }
 
-/** The managed-settings.json path in effect, honoring the test-seam override. */
-export function managedSettingsFile(): string {
+/** The managed-settings.json path in effect, honoring the test-seam override, or
+ * undefined when the user turned the managed directory off. */
+export function managedSettingsFile(): string | undefined {
+  if (!managedConfigEnabled()) return undefined
   return managedSettingsFileOverride ?? managedSettingsPath()
 }
 
-/** The managed-mcp.json path: a sibling of managed-settings.json (same directory). Derived
- * through the same test seam so a test can write both into one temp dir. */
-export function managedMcpPath(managedFile: string = managedSettingsFile()): string {
-  return path.join(path.dirname(managedFile), 'managed-mcp.json')
+/** The managed-mcp.json path: a sibling of managed-settings.json (same directory), or
+ * undefined when the managed directory is off. Derived through the same test seam so a
+ * test can write both into one temp dir. */
+export function managedMcpPath(managedFile: string | undefined = managedSettingsFile()): string | undefined {
+  return managedFile === undefined ? undefined : path.join(path.dirname(managedFile), 'managed-mcp.json')
 }
 
 /** Files already reported as unparsable. Managed settings are read from sixteen call
@@ -80,10 +101,11 @@ function mergeManagedKey(base: unknown, next: unknown): unknown {
   return next
 }
 
-/** The parsed managed settings object, or {} when absent or malformed. Claude also
+/** The parsed managed settings object, or {} when absent, malformed or turned off. Claude also
  * merges an optional managed-settings.d/ directory next to the file: every *.json
  * in alphabetical order after the base file, hidden files and non-json ignored. */
-export function readManagedSettings(file: string = managedSettingsFileOverride ?? managedSettingsPath()): Record<string, unknown> {
+export function readManagedSettings(file: string | undefined = managedSettingsFile()): Record<string, unknown> {
+  if (file === undefined) return {}
   let merged = readOneSettingsFile(file)
   const dropInDir = path.join(path.dirname(file), 'managed-settings.d')
   let entries: string[]

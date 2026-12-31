@@ -169,9 +169,11 @@ export function resolveMcpConfigValue(raw: string, cwd: string): { servers: Reco
 }
 
 /** Whether a managed-mcp.json Claude could read and parse is deployed. */
-function managedMcpDeployed(managedFile: string): boolean {
+function managedMcpDeployed(managedFile: string | undefined): boolean {
+  const file = managedMcpPath(managedFile)
+  if (file === undefined) return false
   try {
-    JSON.parse(fs.readFileSync(managedMcpPath(managedFile), 'utf-8'))
+    JSON.parse(fs.readFileSync(file, 'utf-8'))
     return true
   } catch {
     return false
@@ -179,7 +181,7 @@ function managedMcpDeployed(managedFile: string): boolean {
 }
 
 /** Both MCP flags merged into one server set, the args a child needs, and any refusal. */
-function resolveMcpFlags(flags: CliFlags, cwd: string, managedFile: string): { mcp?: CliMcpConfig; forwardArgs: string[]; errors: string[] } {
+function resolveMcpFlags(flags: CliFlags, cwd: string, managedFile: string | undefined): { mcp?: CliMcpConfig; forwardArgs: string[]; errors: string[] } {
   const values = flags.mcpConfig ?? []
   const strict = flags.strictMcpConfig === true
   if (values.length === 0 && !strict) return { forwardArgs: [], errors: [] }
@@ -229,7 +231,7 @@ export function resolveSettingsFlag(raw: string, cwd: string): { file: string } 
 
 /** Every flag as pi hands it over. Any refusal fails closed: no file source, no
  * snapshot, nothing forwarded, no MCP server once an MCP flag was given, only the errors. */
-export function resolveCliSettings(flags: CliFlags, cwd: string, managedFile: string = managedSettingsFile()): CliSettings {
+export function resolveCliSettings(flags: CliFlags, cwd: string, managedFile: string | undefined = managedSettingsFile()): CliSettings {
   const result = noFlags()
   if (typeof flags.settings === 'string') {
     const resolved = resolveSettingsFlag(flags.settings, cwd)

@@ -163,7 +163,12 @@ export default function envSettingsExtension(pi: ExtensionAPI) {
   const apply = (home: string, cwd: string, approved: boolean): void => {
     const sources = claudeSettingsSources(cwd, home, approved)
     const project = sanitizeProjectEnv(scopeEnv(sources, ['project', 'local']))
-    applyEnvSettings(mergeEnvScopes(envFromSettings(readManagedSettings()), scopeEnv(sources, ['user']), project, scopeEnv(sources, ['flag'])), process.env, owned)
+    const user = scopeEnv(sources, ['user'])
+    const flag = scopeEnv(sources, ['flag'])
+    // The user's env first and on its own: it may carry PI_CODE_MANAGED_SETTINGS, which
+    // decides whether the managed env read next applies at all.
+    applyEnvSettings(mergeEnvScopes({}, user, project, flag), process.env, owned)
+    applyEnvSettings(mergeEnvScopes(envFromSettings(readManagedSettings()), user, project, flag), process.env, owned)
   }
 
   // Factory time: managed + user only. Approval needs the session ctx, so the project
